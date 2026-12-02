@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="popupWidth" type="Int">
+      <label>Saved custom popup width in pixels (0 = adaptive default)</label>
+      <default>0</default>
+    </entry>
+    <entry name="popupHeight" type="Int">
+      <label>Saved custom popup height in pixels (0 = default)</label>
+      <default>0</default>
+    </entry>
+    <entry name="newsLayout" type="String">
+      <label>News view style: mosaic or list</label>
+      <default>mosaic</default>
+    </entry>
+    <entry name="themeMode" type="String">
+      <label>Visual theme: oled, graphite, light, or system</label>
+      <default>oled</default>
+    </entry>
+    <entry name="newsSort" type="String">
+      <label>News sort order: relevance, recent, or sources</label>
+      <default>relevance</default>
+    </entry>
+  </group>
+</kcfg>

@@ -1,0 +1,16 @@
+[Unit]
+Description=Plasma Stock Pulse — Real-time stock monitor, price alerts & news daemon
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m plasma_stock_pulse.daemon
+Environment=PYTHONPATH=__PROJECT_SRC__
+Restart=on-failure
+RestartSec=5
+MemoryMax=128M
+CPUQuota=15%
+
+[Install]
+WantedBy=default.target
