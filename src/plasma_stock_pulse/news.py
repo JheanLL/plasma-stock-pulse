@@ -1,4 +1,4 @@
-"""Universal, ticker-agnostic news aggregator ranked by source authority, multi-source consensus, and recency."""
+"""Universal, unlimited, direct-URL financial news aggregator (zero Google News / zero CAPTCHA)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import html
 import logging
 import re
 import time
-import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -20,8 +19,23 @@ from .models import NewsImpact, NewsItem, NewsScope
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) PlasmaStockPulse/0.3"
+BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
+
+# Official, free, unlimited, direct-URL real-time market & wire RSS feeds
+SHARED_WIRE_FEEDS: tuple[tuple[str, str], ...] = (
+    ("CNBC", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"),
+    ("CNBC", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664"),
+    ("CNBC", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910"),
+    ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
+    ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_realtimeheadlines"),
+    ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_marketpulse"),
+    ("Benzinga", "https://www.benzinga.com/feed"),
+    ("Investing.com", "https://www.investing.com/rss/news_25.rss"),
+)
 
 COMPANY_STOPWORDS = {
     "inc", "corp", "corporation", "co", "company", "ltd", "limited", "plc",
@@ -37,12 +51,11 @@ TITLE_STOPWORDS = {
     "news", "market", "markets", "watch", "why", "what", "how",
 }
 
-# Universal publisher authority tiers (ticker-agnostic journalism & financial wire ranking)
 TIER1_PUBLISHERS_RE = re.compile(
     r"\b(reuters|bloomberg|wall street journal|wsj|financial times|cnbc|"
     r"barron'?s|marketwatch|associated press|ap news|dow jones|mt newswires|"
     r"investor'?s business daily|ibd|economist|bbc|cbs news|abc news|nbc news|"
-    r"forbes|sec|pr newswire|business wire|globe ?newswire)\b",
+    r"forbes|sec|pr newswire|business wire|globe ?newswire|nasdaq)\b",
     re.I,
 )
 
@@ -59,7 +72,6 @@ LOW_SIGNAL_PUBLISHERS_RE = re.compile(
     re.I,
 )
 
-# Universal low-signal listicle / evergreen opinion filter (independent of any ticker)
 CLICKBAIT_RE = re.compile(
     r"\b(top\s+\d+\s+|best\s+\d+\s+|\d+\s+stocks?\s+to\s+(buy|watch|hold|avoid|sell)|"
     r"if you (had )?invested|here'?s (why|what|how)|should you buy|millionaire|"
@@ -71,12 +83,14 @@ TAG_STRIP_RE = re.compile(r"<[^>]+>")
 
 IMPACT_RANK: dict[NewsImpact, int] = {"INFO": 0, "MEDIUM": 1, "HIGH": 2}
 
+# Polite backoff if Yahoo temporarily returns HTTP 429
+_yahoo_news_cooldown_until: float = 0.0
+
 
 def clean_publisher_name(raw: str) -> str:
     name = (raw or "").strip()
     if not name:
         return "News"
-    # Strip verbose RSS taglines like "ABC News - Breaking News, Latest News and Videos"
     if " - " in name and len(name) > 26:
         name = name.split(" - ", 1)[0].strip()
     if name.lower().endswith(".com") and len(name) > 6:
@@ -149,7 +163,6 @@ def match_symbol_in_title(title: str, symbol: str, company_name: str = "") -> tu
 
 
 def publisher_tier(source: str, title: str = "") -> int:
-    """Universal publisher authority tier: 1 (wire/major press), 2 (finance/tech), 3 (low-signal/other)."""
     combined = f"{source} {title}"
     if LOW_SIGNAL_PUBLISHERS_RE.search(combined):
         return 3
@@ -166,8 +179,6 @@ def score_and_classify_items(items: list[NewsItem], now_ts: Optional[float] = No
     if not items:
         return []
 
-    # 1. Cluster near-duplicate headlines across independent outlets (e.g. Reuters + Bloomberg + CNBC on same event)
-    #    Keep the highest-authority / richest representative and inherit thumbnail + summary from siblings.
     ordered_in = sorted(items, key=lambda x: (publisher_tier(x.source, x.title), -x.published_ts))
     clusters: list[tuple[NewsItem, set[str], set[str]]] = []
 
@@ -203,7 +214,6 @@ def score_and_classify_items(items: list[NewsItem], now_ts: Optional[float] = No
         rep.corroborated_by = len(sources)
         deduped.append(rep)
 
-    # 2. Compute universal score (0-100) and impact tier
     for item in deduped:
         tier = publisher_tier(item.source, item.title)
         item.source_tier = tier
@@ -272,6 +282,19 @@ def _parse_rss_timestamp(raw: Optional[str]) -> int:
         return int(time.time())
 
 
+def _extract_rss_thumbnail(node: ET.Element) -> str:
+    """Extract thumbnail URL from media:content, media:thumbnail, or enclosure elements."""
+    for child in node.iter():
+        tag = child.tag.split("}")[-1].lower()
+        if tag in ("content", "thumbnail", "enclosure"):
+            url = (child.attrib.get("url") or "").strip()
+            if url.startswith("http"):
+                mtype = (child.attrib.get("type") or "").lower()
+                if not mtype or mtype.startswith("image/") or tag == "thumbnail":
+                    return url
+    return ""
+
+
 def parse_yahoo_search_news(
     payload: dict[str, Any],
     symbol: str,
@@ -279,7 +302,7 @@ def parse_yahoo_search_news(
     scope: NewsScope = "ticker",
     strict_filter: bool = True,
 ) -> list[NewsItem]:
-    """Parse Yahoo Finance structured search news (includes thumbnails and relatedTickers)."""
+    """Parse Yahoo Finance structured search news (direct URLs, thumbnails, relatedTickers)."""
     clean_sym = symbol.upper().strip()
     out: list[NewsItem] = []
     rows = payload.get("news") or []
@@ -297,7 +320,6 @@ def parse_yahoo_search_news(
         related = [str(t).upper().strip() for t in (row.get("relatedTickers") or []) if t]
         title_match, _ = match_symbol_in_title(title, clean_sym, company_name)
 
-        # Universal directness rule using exchange ticker tagging + title mention
         is_direct = True
         if scope == "ticker":
             is_primary_related = (
@@ -312,7 +334,6 @@ def parse_yahoo_search_news(
         thumbs = (row.get("thumbnail") or {}).get("resolutions") or []
         thumb_url = ""
         if isinstance(thumbs, list) and thumbs:
-            # Prefer crisp medium thumbnail (~140-400px) so it loads fast and looks sharp
             preferred = [t for t in thumbs if isinstance(t, dict) and t.get("url") and int(t.get("width") or 0) >= 140]
             chosen = preferred[-1] if preferred else thumbs[-1]
             if isinstance(chosen, dict):
@@ -347,7 +368,7 @@ def parse_rss_xml(
     scope: NewsScope = "ticker",
     strict_filter: bool = True,
 ) -> list[NewsItem]:
-    """Parse RSS 2.0 XML into NewsItem objects with cleaned summaries."""
+    """Parse RSS 2.0 XML into NewsItem objects with thumbnails and cleaned summaries."""
     items: list[NewsItem] = []
     try:
         root = ET.fromstring(xml_text)
@@ -370,27 +391,25 @@ def parse_rss_xml(
         source = clean_publisher_name(
             source_el.text.strip() if source_el is not None and source_el.text else default_source
         )
-        clean_title = strip_publisher_suffix(raw_title) if default_source == "Google News" else raw_title
         raw_desc = node.findtext("description") or ""
         summary = clean_html_text(raw_desc)
-        # Skip Google News descriptions that merely repeat the headline
-        if summary and normalize_title_key(summary) == normalize_title_key(clean_title):
-            summary = ""
-        if default_source == "Google News" and summary.lower().startswith(clean_title[:35].lower()):
+        if summary and normalize_title_key(summary) == normalize_title_key(raw_title):
             summary = ""
 
+        thumb_url = _extract_rss_thumbnail(node)
         pub_ts = _parse_rss_timestamp(node.findtext("pubDate"))
+
         items.append(
             NewsItem(
-                id=normalize_title_key(clean_title),
+                id=normalize_title_key(raw_title),
                 symbol=symbol.upper(),
-                title=clean_title,
+                title=raw_title,
                 url=link,
                 source=source,
                 published_ts=pub_ts,
                 published_iso=datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat(),
                 summary=summary,
-                thumbnail_url="",
+                thumbnail_url=thumb_url,
                 scope=scope,
                 is_direct=is_direct,
             )
@@ -399,7 +418,7 @@ def parse_rss_xml(
 
 
 def merge_news_batches(batches: list[list[NewsItem]], now_ts: Optional[float] = None) -> list[NewsItem]:
-    """Deduplicate across Yahoo JSON, Yahoo RSS, and Google News while preserving thumbnails & summaries."""
+    """Deduplicate across feeds while preserving thumbnails, summaries, and highest-tier publisher."""
     merged: dict[str, NewsItem] = {}
     for batch in batches:
         for item in batch:
@@ -420,51 +439,125 @@ def merge_news_batches(batches: list[list[NewsItem]], now_ts: Optional[float] = 
     return score_and_classify_items(list(merged.values()), now_ts=now_ts)
 
 
+async def _fetch_rss_feed(
+    http: aiohttp.ClientSession,
+    url: str,
+    source_name: str,
+    symbol: str,
+    company_name: str = "",
+    scope: NewsScope = "ticker",
+    strict_filter: bool = True,
+    timeout_sec: float = 8.0,
+) -> list[NewsItem]:
+    headers = {
+        "User-Agent": BROWSER_UA,
+        "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    }
+    timeout = aiohttp.ClientTimeout(total=timeout_sec)
+    try:
+        async with http.get(url, headers=headers, timeout=timeout) as resp:
+            if resp.status != 200:
+                logger.debug("RSS %s HTTP %s", source_name, resp.status)
+                return []
+            text = await resp.text(errors="replace")
+            return parse_rss_xml(
+                text,
+                symbol,
+                source_name,
+                company_name=company_name,
+                scope=scope,
+                strict_filter=strict_filter,
+            )
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        logger.debug("RSS error (%s): %s", source_name, exc)
+        return []
+
+
+async def fetch_market_news(
+    http: aiohttp.ClientSession,
+    limit: int = 35,
+    timeout_sec: float = 8.0,
+) -> list[NewsItem]:
+    """Fetch official, unlimited, direct-URL real-time market wire feeds (CNBC, MarketWatch, Benzinga, Investing)."""
+    batches = await asyncio.gather(
+        *(
+            _fetch_rss_feed(
+                http,
+                url,
+                src,
+                symbol="MARKET",
+                scope="general",
+                strict_filter=False,
+                timeout_sec=timeout_sec,
+            )
+            for src, url in SHARED_WIRE_FEEDS
+        )
+    )
+    return merge_news_batches(list(batches))[:limit]
+
+
 async def fetch_symbol_news(
     http: aiohttp.ClientSession,
     symbol: str,
     company_name: str = "",
     finnhub_api_key: str = "",
+    shared_wire_items: Optional[list[NewsItem]] = None,
     limit: int = 24,
-    timeout_sec: float = 10.0,
+    timeout_sec: float = 8.0,
 ) -> list[NewsItem]:
-    """Fetch universal, relevance-filtered, thumbnail-enriched news for ANY stock symbol."""
+    """Fetch unlimited direct-URL ticker news from Nasdaq, Seeking Alpha, shared wires, and polite Yahoo bonus."""
+    global _yahoo_news_cooldown_until
+
     clean = symbol.upper().strip()
     timeout = aiohttp.ClientTimeout(total=timeout_sec)
 
-    terms = extract_company_terms(clean, company_name)
-    query_expr = f"{clean} OR {terms[1]}" if len(terms) > 1 else f"{clean} stock"
-    encoded_q = urllib.parse.quote_plus(f"{query_expr} when:2d")
-
+    nasdaq_url = f"https://www.nasdaq.com/feed/rssoutbound?symbol={clean}"
+    sa_url = f"https://seekingalpha.com/api/sa/combined/{clean}.xml"
     yf_rss_url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={clean}&region=US&lang=en-US"
-    gnews_url = f"https://news.google.com/rss/search?q={encoded_q}&hl=en-US&gl=US&ceid=US:en"
 
-    async def _fetch_yahoo_search() -> list[NewsItem]:
+    async def _fetch_yahoo_bonus() -> list[NewsItem]:
+        global _yahoo_news_cooldown_until
+        if time.time() < _yahoo_news_cooldown_until:
+            return []
         try:
             async with http.get(
                 YAHOO_SEARCH_URL,
-                params={"q": clean, "quotesCount": "1", "newsCount": "25"},
-                headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+                params={"q": clean, "quotesCount": "1", "newsCount": "20"},
+                headers={"User-Agent": BROWSER_UA, "Accept": "application/json"},
                 timeout=timeout,
             ) as resp:
+                if resp.status == 429:
+                    _yahoo_news_cooldown_until = time.time() + 300.0
+                    logger.debug("Yahoo search rate-limited; backing off 5m")
+                    return []
                 if resp.status != 200:
                     return []
                 payload = await resp.json(content_type=None)
-                return parse_yahoo_search_news(payload, clean, company_name=company_name, scope="ticker", strict_filter=True)
+                return parse_yahoo_search_news(
+                    payload, clean, company_name=company_name, scope="ticker", strict_filter=True
+                )
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             return []
 
-    async def _fetch_rss(url: str, source_name: str) -> list[NewsItem]:
+    async def _fetch_yahoo_rss_bonus() -> list[NewsItem]:
+        global _yahoo_news_cooldown_until
+        if time.time() < _yahoo_news_cooldown_until:
+            return []
         try:
             async with http.get(
-                url,
-                headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml"},
+                yf_rss_url,
+                headers={"User-Agent": BROWSER_UA, "Accept": "application/rss+xml, text/xml"},
                 timeout=timeout,
             ) as resp:
+                if resp.status == 429:
+                    _yahoo_news_cooldown_until = time.time() + 300.0
+                    return []
                 if resp.status != 200:
                     return []
                 text = await resp.text(errors="replace")
-                return parse_rss_xml(text, clean, source_name, company_name=company_name, scope="ticker", strict_filter=True)
+                return parse_rss_xml(
+                    text, clean, "Yahoo Finance", company_name=company_name, scope="ticker", strict_filter=True
+                )
         except (aiohttp.ClientError, asyncio.TimeoutError):
             return []
 
@@ -478,7 +571,7 @@ async def fetch_symbol_news(
             f"?symbol={clean}&from={yesterday.isoformat()}&to={today.isoformat()}&token={finnhub_api_key}"
         )
         try:
-            async with http.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout) as resp:
+            async with http.get(url, headers={"User-Agent": BROWSER_UA}, timeout=timeout) as resp:
                 if resp.status != 200:
                     return []
                 rows = await resp.json(content_type=None)
@@ -499,7 +592,7 @@ async def fetch_symbol_news(
                                 symbol=clean,
                                 title=headline,
                                 url=link,
-                                source=str(row.get("source") or "Finnhub"),
+                                source=clean_publisher_name(str(row.get("source") or "Finnhub")),
                                 published_ts=pub_ts,
                                 published_iso=datetime.fromtimestamp(pub_ts, tz=timezone.utc).isoformat(),
                                 summary=clean_html_text(str(row.get("summary") or "")),
@@ -512,56 +605,34 @@ async def fetch_symbol_news(
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             return []
 
+    # Cross-match already-fetched real-time wire items (CNBC, MarketWatch, Benzinga, Investing)
+    wire_matches: list[NewsItem] = []
+    if shared_wire_items:
+        for w in shared_wire_items:
+            matched, _ = match_symbol_in_title(f"{w.title} {w.summary}", clean, company_name)
+            if matched:
+                wire_matches.append(
+                    NewsItem(
+                        id=w.id,
+                        symbol=clean,
+                        title=w.title,
+                        url=w.url,
+                        source=w.source,
+                        published_ts=w.published_ts,
+                        published_iso=w.published_iso,
+                        summary=w.summary,
+                        thumbnail_url=w.thumbnail_url,
+                        scope="ticker",
+                        is_direct=True,
+                    )
+                )
+
     batches = await asyncio.gather(
-        _fetch_yahoo_search(),
-        _fetch_rss(yf_rss_url, "Yahoo Finance"),
-        _fetch_rss(gnews_url, "Google News"),
+        _fetch_rss_feed(http, nasdaq_url, "Nasdaq", clean, company_name=company_name, scope="ticker", strict_filter=True, timeout_sec=timeout_sec),
+        _fetch_rss_feed(http, sa_url, "Seeking Alpha", clean, company_name=company_name, scope="ticker", strict_filter=False, timeout_sec=timeout_sec),
+        _fetch_yahoo_bonus(),
+        _fetch_yahoo_rss_bonus(),
         _fetch_finnhub(),
     )
-    return merge_news_batches(list(batches))[:limit]
-
-
-async def fetch_market_news(
-    http: aiohttp.ClientSession,
-    limit: int = 20,
-    timeout_sec: float = 10.0,
-) -> list[NewsItem]:
-    """Fetch broad US market / macro news with thumbnails and universal source ranking."""
-    timeout = aiohttp.ClientTimeout(total=timeout_sec)
-    q_macro = urllib.parse.quote_plus('(Wall Street OR Nasdaq OR "S&P 500" OR "Federal Reserve") when:1d')
-
-    async def _fetch_yahoo_market() -> list[NewsItem]:
-        try:
-            async with http.get(
-                YAHOO_SEARCH_URL,
-                params={"q": "stock market", "quotesCount": "0", "newsCount": "24"},
-                headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-                timeout=timeout,
-            ) as resp:
-                if resp.status != 200:
-                    return []
-                payload = await resp.json(content_type=None)
-                return parse_yahoo_search_news(payload, "MARKET", scope="general", strict_filter=False)
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-            return []
-
-    async def _fetch_rss(src: str, url: str) -> list[NewsItem]:
-        try:
-            async with http.get(
-                url,
-                headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml"},
-                timeout=timeout,
-            ) as resp:
-                if resp.status != 200:
-                    return []
-                text = await resp.text(errors="replace")
-                return parse_rss_xml(text, "MARKET", src, scope="general", strict_filter=False)
-        except (aiohttp.ClientError, asyncio.TimeoutError):
-            return []
-
-    batches = await asyncio.gather(
-        _fetch_yahoo_market(),
-        _fetch_rss("Yahoo Finance", "https://feeds.finance.yahoo.com/rss/2.0/headline?s=^GSPC,^IXIC&region=US&lang=en-US"),
-        _fetch_rss("Google News", f"https://news.google.com/rss/search?q={q_macro}&hl=en-US&gl=US&ceid=US:en"),
-    )
-    return merge_news_batches(list(batches))[:limit]
+    all_batches = [wire_matches, *batches]
+    return merge_news_batches(all_batches)[:limit]

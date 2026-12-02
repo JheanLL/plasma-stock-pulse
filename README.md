@@ -15,7 +15,7 @@ Lightweight, zero-API-key **real-time multi-stock ticker, intraday chart, target
   - Custom resized popup dimensions persist automatically across reopens.
 - **Universal Ticker-Agnostic News Feed**:
   - Three scopes: **Destacadas**, **`{TICKER}`** (strictly relevant direct stories), and **Mercado** (macro & indices).
-  - Aggregates Yahoo Finance Search (thumbnails + `relatedTickers`), Yahoo RSS (summaries), and Google News RSS, clustering duplicate coverage across outlets.
+  - Aggregates unlimited direct-URL official feeds (CNBC, MarketWatch, Nasdaq, Seeking Alpha, Benzinga, Investing.com, and Yahoo Finance) with automatic deduplication, thumbnails, and summaries — zero Google redirects or CAPTCHAs.
   - Visual-only unread indicator (never plays audio).
 - **Target-Price Alarms & Audio Controls**:
   - Create `≤` / `≥` target price alarms with notes, one-shot trigger, **Rearmar**, and **Pausar**.

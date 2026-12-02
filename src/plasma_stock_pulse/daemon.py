@@ -140,26 +140,26 @@ class StockPulseDaemon:
     async def refresh_news_once(self) -> None:
         if self._http is None:
             return
+        # 1. Fetch shared official market wire feeds once (CNBC, MarketWatch, Benzinga, Investing)
+        market_items = await fetch_market_news(self._http)
+        if market_items:
+            self.general_news = market_items
+
+        # 2. Fetch per-ticker feeds + cross-match shared wires for each watched symbol
         symbols = list(self.store.config.symbols)
-        symbol_tasks = [
-            fetch_symbol_news(
-                self._http,
-                sym,
-                company_name=(self.quotes[sym].short_name if sym in self.quotes else ""),
-                finnhub_api_key=self.finnhub_api_key,
-            )
-            for sym in symbols
-        ]
-        results = await asyncio.gather(
-            *symbol_tasks,
-            fetch_market_news(self._http),
+        sym_results = await asyncio.gather(
+            *(
+                fetch_symbol_news(
+                    self._http,
+                    sym,
+                    company_name=(self.quotes[sym].short_name if sym in self.quotes else ""),
+                    finnhub_api_key=self.finnhub_api_key,
+                    shared_wire_items=self.general_news,
+                )
+                for sym in symbols
+            ),
             return_exceptions=True,
         )
-        sym_results = results[:-1]
-        market_res = results[-1]
-
-        if isinstance(market_res, list):
-            self.general_news = market_res
 
         for sym, items in zip(symbols, sym_results):
             if not isinstance(items, list):
