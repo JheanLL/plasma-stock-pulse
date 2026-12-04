@@ -1,32 +1,42 @@
 # Maintainer: JheanLL <jheanlozano01@gmail.com>
 pkgname=plasma-stock-pulse
-pkgver=0.1.4
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="Real-time stock ticker, price alarms and news widget for KDE Plasma 6"
-arch=('any')
+pkgdesc="Real-time stock ticker, price alarms and news widget for KDE Plasma 6 (Rust)"
+arch=('x86_64' 'aarch64')
 url="https://github.com/JheanLL/plasma-stock-pulse"
 license=('MIT')
-depends=('python' 'python-aiohttp')
+depends=('gcc-libs')
 optdepends=(
     'plasma-desktop: KDE Plasma 6 panel widget (Plasmoid)'
+    'qt6-websockets: sub-second WebSocket live updates in KDE panel'
     'sound-theme-freedesktop: standard XDG notification sounds'
     'libnotify: native desktop notifications'
     'pipewire: alarm audio playback with volume control (pw-play)'
     'waybar: custom bar integration via stock-pulse-ctl waybar'
 )
-makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+makedepends=('cargo')
 install=plasma-stock-pulse.install
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('16d2bffc3898a015c5085ad8d366fb9b05e02dd30047f24dd9b4a8aea813e752')
+sha256sums=('SKIP')
+
+prepare() {
+    cd "${pkgname}-${pkgver}"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')" || cargo fetch
+}
 
 build() {
     cd "${pkgname}-${pkgver}"
-    python -m build --wheel --no-isolation
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --release --frozen || cargo build --release
 }
 
 package() {
     cd "${pkgname}-${pkgver}"
-    python -m installer --destdir="${pkgdir}" dist/*.whl
+    install -Dm755 target/release/stock-pulse-daemon "${pkgdir}/usr/bin/stock-pulse-daemon"
+    install -Dm755 target/release/stock-pulse-ctl "${pkgdir}/usr/bin/stock-pulse-ctl"
 
     # Install KDE Plasma 6 Plasmoid system-wide
     install -d "${pkgdir}/usr/share/plasma/plasmoids/org.jheanll.stockpulse"
@@ -43,8 +53,8 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/bin/stock-pulse-daemon
 Restart=on-failure
-RestartSec=5
-MemoryMax=128M
+RestartSec=3
+MemoryMax=64M
 CPUQuota=15%
 
 [Install]

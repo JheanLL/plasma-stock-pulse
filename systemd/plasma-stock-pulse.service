@@ -5,11 +5,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=__PYTHON_BIN__ -m plasma_stock_pulse.daemon
-Environment=PYTHONPATH=__PROJECT_SRC__
+ExecStart=__DAEMON_BIN__
 Restart=on-failure
-RestartSec=5
-MemoryMax=128M
+RestartSec=3
+MemoryMax=64M
 CPUQuota=15%
 
 [Install]

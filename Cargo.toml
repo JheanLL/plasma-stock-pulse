@@ -1,0 +1,49 @@
+[package]
+name = "plasma-stock-pulse"
+version = "0.2.0"
+edition = "2021"
+description = "Lightweight real-time stock ticker, target-price alert engine, and breaking news monitor for KDE Plasma 6"
+license = "MIT"
+repository = "https://github.com/JheanLL/plasma-stock-pulse"
+
+[lib]
+name = "plasma_stock_pulse"
+path = "src/lib.rs"
+
+[[bin]]
+name = "stock-pulse-daemon"
+path = "src/bin/stock-pulse-daemon.rs"
+
+[[bin]]
+name = "stock-pulse-ctl"
+path = "src/bin/stock-pulse-ctl.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+clap = { version = "4", features = ["derive", "env"] }
+fastrand = "2"
+futures-util = "0.3"
+html-escape = "0.2"
+quick-xml = "0.37"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "signal"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+urlencoding = "2"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3

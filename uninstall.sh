@@ -12,7 +12,7 @@ systemctl --user daemon-reload
 echo "==> Eliminando widget KDE Plasma 6..."
 kpackagetool6 --type Plasma/Applet --remove org.jheanll.stockpulse 2>/dev/null || true
 
-echo "==> Eliminando CLI..."
-rm -f "${BIN_DIR}/stock-pulse-ctl"
+echo "==> Eliminando binarios..."
+rm -f "${BIN_DIR}/stock-pulse-daemon" "${BIN_DIR}/stock-pulse-ctl"
 
 echo "Desinstalado. Tus datos en ~/.local/share/plasma-stock-pulse se conservaron."

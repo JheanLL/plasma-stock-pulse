@@ -16,6 +16,7 @@ PlasmoidItem {
     id: root
 
     readonly property string apiBase: "http://127.0.0.1:17429"
+    readonly property string wsUrl: "ws://127.0.0.1:17429/ws"
 
     // Persisted appearance & view preferences
     readonly property string themeMode: Plasmoid.configuration.themeMode || "oled"
@@ -82,6 +83,9 @@ PlasmoidItem {
     readonly property int adaptivePopupWidth: Math.min(840, Math.max(680, Math.round((Screen.width > 0 ? Screen.width : 1920) * 0.45)))
 
     property bool daemonOnline: false
+    property bool wsConnected: false
+    property var wsClient: null
+    property var tickFlashMap: ({})
     property bool autoStartAttempted: false
     property double lastAutoStartMs: 0
     property var execDataSource: null
@@ -390,6 +394,126 @@ PlasmoidItem {
         }
     }
 
+    function triggerTickFlash(sym, dir) {
+        if (!sym || dir === 0) return
+        var next = Object.assign({}, root.tickFlashMap)
+        next[sym] = dir
+        root.tickFlashMap = next
+        tickFlashClearTimer.restart()
+    }
+
+    function applyStatePayload(data) {
+        var prevPrimary = root.primarySymbol
+        var prevQuotes = root.quotesMap || ({})
+        var incomingQuotes = data.quotes || ({})
+        for (var sym in incomingQuotes) {
+            if (prevQuotes[sym] && incomingQuotes[sym]) {
+                var oldP = Number(prevQuotes[sym].price)
+                var newP = Number(incomingQuotes[sym].price)
+                if (Math.abs(newP - oldP) > 0.0001) {
+                    root.triggerTickFlash(sym, newP > oldP ? 1 : -1)
+                }
+            }
+        }
+
+        root.daemonOnline = true
+        root.primarySymbol = data.primary_symbol || ""
+        root.pinnedSymbols = data.pinned_symbols || []
+        root.marketSession = data.session || "CLOSED"
+        root.providerMode = data.provider_mode || "yahoo-ws"
+        root.lastError = data.last_error || ""
+        root.primaryQuote = data.primary_quote || null
+        root.quotesMap = incomingQuotes
+        root.activeAlerts = data.active_alerts || []
+        root.activeAlertsBySymbol = data.active_alerts_by_symbol || ({})
+        root.topAlert = data.top_alert || null
+        root.unreadNewsMap = data.unread_news || ({})
+        root.tickerNewsMap = data.news || ({})
+        root.importantNewsMap = data.important_news || ({})
+        root.generalNewsList = data.general_news || []
+
+        var cfg = data.config || ({})
+        root.symbolsList = cfg.symbols || []
+        root.targetAlerts = cfg.target_alerts || []
+        root.soundEnabled = cfg.sound_enabled !== false
+        if (cfg.alarm_sound !== undefined) {
+            root.alarmSound = String(cfg.alarm_sound || "alarm-clock-elapsed")
+        }
+        if (cfg.alarm_volume !== undefined) {
+            root.alarmVolume = Number(cfg.alarm_volume)
+        }
+        if (cfg.alarm_auto_pause_sec !== undefined) {
+            root.alarmAutoPauseSec = Number(cfg.alarm_auto_pause_sec)
+        }
+        root.newsAlertsEnabled = cfg.news_alerts_enabled !== false
+        root.spikeEnabled = cfg.spike ? Boolean(cfg.spike.enabled) : false
+        root.spikeWindowPct = cfg.spike ? Number(cfg.spike.window_pct || 2.5) : 2.5
+
+        if (!root.primarySymbol) {
+            root.newsScopeTab = 2
+        } else if (!prevPrimary && root.primarySymbol) {
+            root.newsScopeTab = 0
+        }
+
+        root.syncStableNews()
+
+        if (prevPrimary !== root.primarySymbol && root.primarySymbol && root.chartRange !== "1D") {
+            root.loadChartRange(root.primarySymbol, root.chartRange)
+        }
+    }
+
+    function applyTickPayload(msg) {
+        if (!msg || !msg.symbol || !msg.quote) return
+        var sym = msg.symbol
+        var prevQ = root.quotesMap[sym]
+        if (prevQ) {
+            var oldP = Number(prevQ.price)
+            var newP = Number(msg.quote.price)
+            if (Math.abs(newP - oldP) > 0.0001) {
+                root.triggerTickFlash(sym, newP > oldP ? 1 : -1)
+            }
+        }
+        var nextQuotes = Object.assign({}, root.quotesMap)
+        nextQuotes[sym] = msg.quote
+        root.quotesMap = nextQuotes
+        if (sym === root.primarySymbol) {
+            root.primaryQuote = msg.quote
+        }
+        if (msg.session) {
+            root.marketSession = msg.session
+        }
+        root.daemonOnline = true
+    }
+
+    function connectLiveSocket() {
+        try {
+            if (!root.wsClient) {
+                root.wsClient = Qt.createQmlObject(
+                    'import QtWebSockets; WebSocket { url: root.wsUrl; active: true; '
+                    + 'onStatusChanged: function(st) { '
+                    + '  root.wsConnected = (st === WebSocket.Open); '
+                    + '  if (st === WebSocket.Error || st === WebSocket.Closed) { wsReconnectTimer.restart() } '
+                    + '} '
+                    + 'onTextMessageReceived: function(message) { '
+                    + '  try { '
+                    + '    var obj = JSON.parse(message); '
+                    + '    if (obj.type === "tick") { root.applyTickPayload(obj) } '
+                    + '    else if (obj.type === "state" && obj.data) { root.applyStatePayload(obj.data) } '
+                    + '  } catch (e) {} '
+                    + '} }',
+                    root,
+                    "liveWs"
+                )
+            } else if (!root.wsConnected) {
+                root.wsClient.active = false
+                root.wsClient.active = true
+            }
+        } catch (e) {
+            // QtWebSockets not installed; gracefully falls back to 1s HTTP polling
+            root.wsConnected = false
+        }
+    }
+
     function fetchState() {
         apiRequest("GET", "/state", null, function(ok, data) {
             if (!ok) {
@@ -397,50 +521,9 @@ PlasmoidItem {
                 root.tryAutoStartDaemon()
                 return
             }
-            var prevPrimary = root.primarySymbol
-            root.daemonOnline = true
-            root.primarySymbol = data.primary_symbol || ""
-            root.pinnedSymbols = data.pinned_symbols || []
-            root.marketSession = data.session || "CLOSED"
-            root.providerMode = data.provider_mode || "yahoo-free"
-            root.lastError = data.last_error || ""
-            root.primaryQuote = data.primary_quote || null
-            root.quotesMap = data.quotes || ({})
-            root.activeAlerts = data.active_alerts || []
-            root.activeAlertsBySymbol = data.active_alerts_by_symbol || ({})
-            root.topAlert = data.top_alert || null
-            root.unreadNewsMap = data.unread_news || ({})
-            root.tickerNewsMap = data.news || ({})
-            root.importantNewsMap = data.important_news || ({})
-            root.generalNewsList = data.general_news || []
-
-            var cfg = data.config || ({})
-            root.symbolsList = cfg.symbols || []
-            root.targetAlerts = cfg.target_alerts || []
-            root.soundEnabled = cfg.sound_enabled !== false
-            if (cfg.alarm_sound !== undefined) {
-                root.alarmSound = String(cfg.alarm_sound || "alarm-clock-elapsed")
-            }
-            if (cfg.alarm_volume !== undefined) {
-                root.alarmVolume = Number(cfg.alarm_volume)
-            }
-            if (cfg.alarm_auto_pause_sec !== undefined) {
-                root.alarmAutoPauseSec = Number(cfg.alarm_auto_pause_sec)
-            }
-            root.newsAlertsEnabled = cfg.news_alerts_enabled !== false
-            root.spikeEnabled = cfg.spike ? Boolean(cfg.spike.enabled) : false
-            root.spikeWindowPct = cfg.spike ? Number(cfg.spike.window_pct || 2.5) : 2.5
-
-            if (!root.primarySymbol) {
-                root.newsScopeTab = 2
-            } else if (!prevPrimary && root.primarySymbol) {
-                root.newsScopeTab = 0
-            }
-
-            root.syncStableNews()
-
-            if (prevPrimary !== root.primarySymbol && root.primarySymbol && root.chartRange !== "1D") {
-                root.loadChartRange(root.primarySymbol, root.chartRange)
+            root.applyStatePayload(data)
+            if (!root.wsConnected) {
+                root.connectLiveSocket()
             }
         })
     }
@@ -475,12 +558,28 @@ PlasmoidItem {
 
     Timer {
         id: pollTimer
-        interval: 2000
+        interval: root.wsConnected ? 15000 : 1000
         running: true
         repeat: true
         triggeredOnStart: true
         onTriggered: root.fetchState()
     }
+
+    Timer {
+        id: wsReconnectTimer
+        interval: 2500
+        repeat: false
+        onTriggered: if (root.daemonOnline && !root.wsConnected) root.connectLiveSocket()
+    }
+
+    Timer {
+        id: tickFlashClearTimer
+        interval: 550
+        repeat: false
+        onTriggered: root.tickFlashMap = ({})
+    }
+
+    Component.onCompleted: root.connectLiveSocket()
 
     // =========================================================================
     // COMPACT REPRESENTATION (MULTI-TICKER + MINI SPARKLINE IN KDE BAR)
@@ -617,6 +716,7 @@ PlasmoidItem {
                         }
 
                         QQC2.Label {
+                            readonly property int flashDir: Number(root.tickFlashMap[tickerPill.modelData] || 0)
                             text: {
                                 if (!root.daemonOnline) {
                                     return (Date.now() - root.lastAutoStartMs < 6000) ? "..." : "OFF"
@@ -628,7 +728,13 @@ PlasmoidItem {
                             font.bold: true
                             font.pixelSize: 11
                             font.family: "monospace"
-                            color: tickerPill.isRinging ? "#FFFFFF" : root.colTextPrimary
+                            color: {
+                                if (tickerPill.isRinging) return "#FFFFFF"
+                                if (flashDir > 0) return root.colBull
+                                if (flashDir < 0) return root.colBear
+                                return root.colTextPrimary
+                            }
+                            Behavior on color { ColorAnimation { duration: 180 } }
                         }
 
                         QQC2.Label {
