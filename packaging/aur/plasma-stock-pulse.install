@@ -1,0 +1,23 @@
+post_install() {
+    cat <<'EOF'
+==> Plasma Stock Pulse installed.
+==> Start the background daemon in your current session (auto-starts on next login):
+    systemctl --user start plasma-stock-pulse.service
+==> Add the widget to your KDE Plasma 6 panel:
+    Right-click panel -> Add or Manage Widgets -> Plasma Stock Pulse
+EOF
+}
+
+post_upgrade() {
+    cat <<'EOF'
+==> Plasma Stock Pulse upgraded. Restart the user daemon to apply changes:
+    systemctl --user restart plasma-stock-pulse.service
+EOF
+}
+
+post_remove() {
+    cat <<'EOF'
+==> Stop any running user daemon instance:
+    systemctl --user stop plasma-stock-pulse.service
+EOF
+}
