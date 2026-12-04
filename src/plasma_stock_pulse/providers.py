@@ -24,6 +24,120 @@ USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) PlasmaStockPulse/0.3"
 
 ALLOWED_SEARCH_TYPES = {"EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY"}
 
+CHART_RANGE_SPECS: dict[str, tuple[str, str, int]] = {
+    # key: (yahoo_range, yahoo_interval, cache_ttl_seconds)
+    "1D": ("1d", "1m", 30),
+    "1W": ("5d", "30m", 900),       # 15 min cache
+    "1M": ("1mo", "1d", 3600),      # 1 hour cache
+    "1Y": ("1y", "1wk", 21600),     # 6 hour cache
+    "5Y": ("5y", "1mo", 86400),     # 24 hour cache
+}
+
+_chart_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_chart_429_until: float = 0.0
+
+
+def parse_yahoo_history_payload(
+    symbol: str,
+    range_key: str,
+    payload: dict[str, Any],
+) -> Optional[dict[str, Any]]:
+    """Parse Yahoo v8 chart JSON for 1W/1M/1Y/5Y into a compact cached chart series."""
+    chart = payload.get("chart")
+    if not isinstance(chart, dict):
+        return None
+    results = chart.get("result")
+    if not isinstance(results, list) or not results:
+        return None
+
+    result = results[0]
+    meta = result.get("meta") or {}
+    quote_blocks = (result.get("indicators") or {}).get("quote") or []
+    closes = quote_blocks[0].get("close") if quote_blocks and isinstance(quote_blocks[0], dict) else []
+    valid = [float(c) for c in closes if c is not None]
+    if len(valid) < 2:
+        return None
+
+    points = downsample_series(valid, max_points=64)
+    ref_price = float(meta.get("chartPreviousClose") or points[0])
+    last_price = points[-1]
+    change = round(last_price - ref_price, 4)
+    change_pct = round((change / ref_price) * 100.0, 2) if ref_price > 0 else 0.0
+
+    return {
+        "symbol": symbol.upper(),
+        "range": range_key,
+        "points": points,
+        "reference_price": round(ref_price, 4),
+        "last_price": round(last_price, 4),
+        "low": round(min(valid), 4),
+        "high": round(max(valid), 4),
+        "change": change,
+        "change_pct": change_pct,
+        "cached": False,
+    }
+
+
+async def fetch_yahoo_chart_series(
+    http: aiohttp.ClientSession,
+    symbol: str,
+    range_key: str,
+    timeout_sec: float = 8.0,
+) -> Optional[dict[str, Any]]:
+    """Fetch 1W/1M/1Y/5Y chart series with aggressive TTL caching and 429 protection."""
+    global _chart_429_until
+
+    clean = symbol.upper().strip()
+    rk = range_key.upper().strip()
+    if rk not in CHART_RANGE_SPECS:
+        rk = "1D"
+
+    yf_range, yf_interval, ttl_sec = CHART_RANGE_SPECS[rk]
+    cache_key = (clean, rk)
+    now = time.time()
+
+    cached_entry = _chart_cache.get(cache_key)
+    if cached_entry is not None and now < cached_entry[0]:
+        out = dict(cached_entry[1])
+        out["cached"] = True
+        return out
+
+    if now < _chart_429_until:
+        if cached_entry is not None:
+            out = dict(cached_entry[1])
+            out["cached"] = True
+            return out
+        return None
+
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    params = {"interval": yf_interval, "range": yf_range}
+    if rk == "1D":
+        params["includePrePost"] = "true"
+    timeout = aiohttp.ClientTimeout(total=timeout_sec)
+
+    for host in YAHOO_HOSTS:
+        url = f"{host}/v8/finance/chart/{clean}"
+        try:
+            async with http.get(url, params=params, headers=headers, timeout=timeout) as resp:
+                if resp.status == 429:
+                    _chart_429_until = time.time() + 180.0
+                    break
+                if resp.status != 200:
+                    continue
+                payload = await resp.json(content_type=None)
+                parsed = parse_yahoo_history_payload(clean, rk, payload)
+                if parsed is not None:
+                    _chart_cache[cache_key] = (time.time() + ttl_sec, parsed)
+                    return parsed
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            continue
+
+    if cached_entry is not None:
+        out = dict(cached_entry[1])
+        out["cached"] = True
+        return out
+    return None
+
 
 def downsample_series(values: list[float], max_points: int = 56) -> list[float]:
     """Downsample intraday closes cleanly while preserving endpoints and local shape."""

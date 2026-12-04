@@ -13,11 +13,12 @@ Keep one or multiple pinned stocks with live mini-sparklines directly on your KD
 ## Features
 
 - **Multi-Ticker Panel Bar**: pin 1, 2, or more tickers (`●`) side-by-side right in your KDE panel bar with live price, `%` change, live mini-sparkline, and extended-hours tag (`PRE` / `POST` / `OFF`).
-- **Live Intraday Area Chart**: real-time intraday curve below the price with dashed previous-close reference line and visual guides for active target alarms.
-- **Customizable View & Themes (`Vista ▾`)**:
-  - **Layouts**: **Mosaico** (responsive 2–3 column cards with thumbnails) or **Lista** (compact editorial list with left-aligned thumbnails).
-  - **Themes**: **Negro** (OLED), **Grafito**, **Claro**, or **Sistema** (follows your KDE Plasma theme).
-  - **Sorting**: **Relevancia**, **Recientes**, or **Medios**.
+- **Live Multi-Range Area Chart (`1D` / `1W` / `1M` / `1Y` / `5Y`)**: real-time intraday curve for `1D` + aggressive TTL-cached history (`15m` / `1h` / `6h` / `24h`) for weekly, monthly, and multi-year views without risking API rate limits.
+- **Customizable View, Language & Themes (`Vista ▾` / `View ▾`)**:
+  - **Layouts**: **Mosaico / Masonry** (true shortest-column 2–3 column card layout with thumbnails) or **Lista / List** (compact editorial list with left-aligned thumbnails).
+  - **Themes**: **Negro / Black** (OLED), **Grafito / Graphite**, **Claro / Light**, or **Sistema / System** (follows your KDE Plasma theme).
+  - **Sorting**: **Relevancia / Relevance**, **Recientes / Recent**, or **Medios / Sources**.
+  - **Language**: instant **Español / English** toggle.
   - **Persistent custom size**: drag any edge of the popup to resize it — your dimensions are remembered automatically.
 - **Target-Price Alarms & Audio Controls**:
   - Set `≤` / `≥` target price alarms with notes, one-shot trigger, **Rearmar**, and **Pausar**.
@@ -61,7 +62,19 @@ cd plasma-stock-pulse
 2. Search for **Plasma Stock Pulse** and drag it onto your bar.
 3. Click the ticker on your bar to create target price alarms, add/pin stocks, or adjust **Vista ▾** (layout, theme, sort).
 
-> **Non-KDE Linux users (Waybar / Hyprland / CLI only):** run `./install.sh --daemon-only` to install only the background service and `stock-pulse-ctl`.
+> **Non-KDE Linux users (Waybar / Hyprland / Sway / CLI only):** run `./install.sh --daemon-only` and add this 5-line custom module to your Waybar config:
+> ```json
+> "custom/stocks": {
+>   "exec": "stock-pulse-ctl waybar",
+>   "return-type": "json",
+>   "interval": 5
+> }
+> ```
+
+### Security & Auditability
+- **100% readable source**: pure Python + QML, zero compiled opaque binaries, zero telemetry, zero required API keys.
+- **Runs without `sudo`**: installs cleanly into user-space (`systemd --user`, `MemoryMax=128M`, `CPUQuota=15%`), loopback API bound strictly to `127.0.0.1:17429`.
+- **AUR packaging**: an auditable Arch Linux `PKGBUILD` template is included at [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD).
 
 ### Uninstall
 

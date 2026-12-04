@@ -24,7 +24,12 @@ from .market_hours import (
 )
 from .models import MarketSession, NewsItem, Quote
 from .news import fetch_market_news, fetch_symbol_news, select_important_news
-from .providers import FinnhubStreamClient, fetch_yahoo_quote, search_tickers
+from .providers import (
+    FinnhubStreamClient,
+    fetch_yahoo_chart_series,
+    fetch_yahoo_quote,
+    search_tickers,
+)
 
 logger = logging.getLogger("plasma_stock_pulse")
 
@@ -278,6 +283,35 @@ class StockPulseDaemon:
         results = await search_tickers(self._http, q, limit=7)
         return web.json_response({"ok": True, "results": results})
 
+    async def handle_chart(self, request: web.Request) -> web.Response:
+        sym = request.match_info["symbol"].upper().strip()
+        rk = request.query.get("range", "1D").upper().strip()
+        if rk == "1D" and sym in self.quotes:
+            q = self.quotes[sym]
+            return web.json_response(
+                {
+                    "ok": True,
+                    "chart": {
+                        "symbol": sym,
+                        "range": "1D",
+                        "points": q.sparkline,
+                        "reference_price": q.previous_close,
+                        "last_price": q.price,
+                        "low": q.day_low if q.day_low is not None else min(q.sparkline or [q.price]),
+                        "high": q.day_high if q.day_high is not None else max(q.sparkline or [q.price]),
+                        "change": q.change,
+                        "change_pct": q.change_pct,
+                        "cached": True,
+                    },
+                }
+            )
+        if self._http is None:
+            return web.json_response({"ok": False, "error": "HTTP client unavailable"}, status=503)
+        series = await fetch_yahoo_chart_series(self._http, sym, rk)
+        if series is None:
+            return web.json_response({"ok": False, "error": "Chart data unavailable"}, status=502)
+        return web.json_response({"ok": True, "chart": series})
+
     async def handle_add_alert(self, request: web.Request) -> web.Response:
         try:
             body = await request.json()
@@ -484,6 +518,7 @@ class StockPulseDaemon:
         app.router.add_get("/health", self.handle_health)
         app.router.add_get("/state", self.handle_state)
         app.router.add_get("/search", self.handle_search)
+        app.router.add_get("/chart/{symbol}", self.handle_chart)
         app.router.add_post("/alerts", self.handle_add_alert)
         app.router.add_delete("/alerts/{id}", self.handle_delete_alert)
         app.router.add_post("/alerts/{id}/toggle", self.handle_toggle_alert)

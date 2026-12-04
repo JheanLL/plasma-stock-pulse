@@ -26,5 +26,9 @@
       <label>News sort order: relevance, recent, or sources</label>
       <default>relevance</default>
     </entry>
+    <entry name="language" type="String">
+      <label>Interface language: es or en</label>
+      <default>es</default>
+    </entry>
   </group>
 </kcfg>

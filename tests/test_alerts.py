@@ -53,6 +53,7 @@ class TestAlerts(unittest.TestCase):
         self.assertTrue(any(e.kind == "target_above" for e in events))
 
     def test_rolling_window_spike_respects_cooldown(self) -> None:
+        self.store.config.spike.enabled = True
         self.store.config.spike.window_pct = 2.0
         self.store.config.spike.cooldown_minutes = 15
         self.engine.evaluate_quote(self._quote(150.0), now_ts=1000)

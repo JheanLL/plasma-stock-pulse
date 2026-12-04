@@ -1,0 +1,53 @@
+# Maintainer: JheanLL <jheanlozano01@gmail.com>
+pkgname=plasma-stock-pulse
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Lightweight real-time stock ticker, multi-range chart, price alarms & news widget for Linux / KDE Plasma 6"
+arch=('any')
+url="https://github.com/JheanLL/plasma-stock-pulse"
+license=('MIT')
+depends=('python>=3.11' 'python-aiohttp')
+optdepends=(
+    'plasma-desktop: KDE Plasma 6 panel widget (Plasmoid)'
+    'libnotify: native desktop notifications'
+    'pipewire: alarm audio playback with volume control (pw-play)'
+    'waybar: custom bar integration via stock-pulse-ctl waybar'
+)
+makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "${pkgname}-${pkgver}"
+    python -m build --wheel --no-isolation
+}
+
+package() {
+    cd "${pkgname}-${pkgver}"
+    python -m installer --destdir="${pkgdir}" dist/*.whl
+
+    # Install KDE Plasma 6 Plasmoid system-wide
+    install -d "${pkgdir}/usr/share/plasma/plasmoids/org.jheanll.stockpulse"
+    cp -r plasmoid/* "${pkgdir}/usr/share/plasma/plasmoids/org.jheanll.stockpulse/"
+
+    # Install systemd --user unit
+    install -Dm644 /dev/stdin "${pkgdir}/usr/lib/systemd/user/plasma-stock-pulse.service" <<'EOF'
+[Unit]
+Description=Plasma Stock Pulse — Real-time stock monitor, price alerts & news daemon
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/stock-pulse-daemon
+Restart=on-failure
+RestartSec=5
+MemoryMax=128M
+CPUQuota=15%
+
+[Install]
+WantedBy=default.target
+EOF
+
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

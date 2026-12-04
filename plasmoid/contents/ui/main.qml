@@ -21,7 +21,12 @@ PlasmoidItem {
     readonly property string themeMode: Plasmoid.configuration.themeMode || "oled"
     readonly property string newsLayout: Plasmoid.configuration.newsLayout || "mosaic"
     readonly property string newsSort: Plasmoid.configuration.newsSort || "relevance"
+    readonly property string lang: Plasmoid.configuration.language || "es"
     readonly property bool isLightTheme: themeMode === "light"
+
+    function tr(esText, enText) {
+        return root.lang === "en" ? enText : esText
+    }
 
     // Minimalist reactive palette (green/red reserved strictly for prices & charts)
     readonly property color colCanvas: {
@@ -74,7 +79,6 @@ PlasmoidItem {
     readonly property color colBull: isLightTheme ? "#16A34A" : "#22C55E"
     readonly property color colBear: isLightTheme ? "#DC2626" : "#EF4444"
 
-    // Adaptive wide width with sensible flexible cap when user hasn't resized manually
     readonly property int adaptivePopupWidth: Math.min(840, Math.max(680, Math.round((Screen.width > 0 ? Screen.width : 1920) * 0.45)))
 
     property bool daemonOnline: false
@@ -99,10 +103,15 @@ PlasmoidItem {
     property double alarmVolume: 0.7
     property int alarmAutoPauseSec: 3
     property bool newsAlertsEnabled: true
-    property bool spikeEnabled: true
+    property bool spikeEnabled: false
     property double spikeWindowPct: 2.5
 
-    // UI state: 0 = Destacadas, 1 = Ticker específico, 2 = Mercado
+    // Chart timeframe state ("1D", "1W", "1M", "1Y", "5Y")
+    property string chartRange: "1D"
+    property var historyChartData: null
+    property bool chartLoading: false
+
+    // UI state: 0 = Featured, 1 = Ticker, 2 = Market
     property int newsScopeTab: 0
     property string formDirection: "below"
     property string statusFeedback: ""
@@ -113,6 +122,47 @@ PlasmoidItem {
 
     readonly property bool hasRingingAlarm: Boolean(activeAlerts && activeAlerts.length > 0)
     readonly property int primaryUnreadNews: Number(unreadNewsMap[primarySymbol] || 0)
+
+    // Active chart series (live intraday for 1D, TTL-cached history for 1W/1M/1Y/5Y)
+    readonly property var activeChartPoints: {
+        if (chartRange === "1D") {
+            return primaryQuote ? (primaryQuote.sparkline || []) : []
+        }
+        if (historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+            return historyChartData.points || []
+        }
+        return primaryQuote ? (primaryQuote.sparkline || []) : []
+    }
+    readonly property double activeChartRef: {
+        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+            return Number(historyChartData.reference_price || 0)
+        }
+        return primaryQuote ? Number(primaryQuote.previous_close || 0) : 0
+    }
+    readonly property double activeChartLow: {
+        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+            return Number(historyChartData.low || 0)
+        }
+        return (primaryQuote && primaryQuote.day_low !== null) ? Number(primaryQuote.day_low) : 0
+    }
+    readonly property double activeChartHigh: {
+        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+            return Number(historyChartData.high || 0)
+        }
+        return (primaryQuote && primaryQuote.day_high !== null) ? Number(primaryQuote.day_high) : 0
+    }
+    readonly property double activeChartChange: {
+        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+            return Number(historyChartData.change || 0)
+        }
+        return primaryQuote ? Number(primaryQuote.change || 0) : 0
+    }
+    readonly property double activeChartChangePct: {
+        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+            return Number(historyChartData.change_pct || 0)
+        }
+        return primaryQuote ? Number(primaryQuote.change_pct || 0) : 0
+    }
 
     readonly property var displayedNews: {
         var raw = []
@@ -139,7 +189,6 @@ PlasmoidItem {
                 return Number(b.published_ts || 0) - Number(a.published_ts || 0)
             })
         } else {
-            // relevance (default)
             copy.sort(function(a, b) {
                 var sDiff = Number(b.score || 0) - Number(a.score || 0)
                 if (sDiff !== 0) return sDiff
@@ -147,6 +196,30 @@ PlasmoidItem {
             })
         }
         return copy
+    }
+
+    // True shortest-column Masonry partitioning for N columns
+    function buildMasonryColumns(items, colCount) {
+        var cols = []
+        var heights = []
+        var n = Math.max(1, colCount)
+        for (var c = 0; c < n; c++) {
+            cols.push([])
+            heights.push(0)
+        }
+        for (var i = 0; i < items.length; i++) {
+            var it = items[i]
+            var bestIdx = 0
+            for (var j = 1; j < n; j++) {
+                if (heights[j] < heights[bestIdx]) bestIdx = j
+            }
+            cols[bestIdx].push(it)
+            var est = 72
+            if (it.thumbnail_url && it.thumbnail_url.length > 0) est += 96
+            if (it.summary && it.summary.length > 0) est += 34
+            heights[bestIdx] += est
+        }
+        return cols
     }
 
     readonly property var filteredTargetAlerts: {
@@ -164,7 +237,7 @@ PlasmoidItem {
     switchHeight: Kirigami.Units.gridUnit * 16
 
     toolTipMainText: {
-        if (!daemonOnline) return "Plasma Stock Pulse (desconectado)"
+        if (!daemonOnline) return "Plasma Stock Pulse (" + tr("desconectado", "offline") + ")"
         var parts = []
         for (var i = 0; i < pinnedSymbols.length; i++) {
             var sym = pinnedSymbols[i]
@@ -187,9 +260,9 @@ PlasmoidItem {
 
     function sessionLabel(sess) {
         if (sess === "PRE") return "Pre-Market"
-        if (sess === "REGULAR") return "Abierto"
+        if (sess === "REGULAR") return tr("Abierto", "Open")
         if (sess === "POST") return "After-Hours"
-        return "Cerrado"
+        return tr("Cerrado", "Closed")
     }
 
     function sessionShort(sess) {
@@ -216,7 +289,7 @@ PlasmoidItem {
     function relativeAge(tsSec) {
         if (!tsSec) return ""
         var diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(tsSec))
-        if (diff < 60) return "ahora"
+        if (diff < 60) return tr("ahora", "now")
         if (diff < 3600) return Math.floor(diff / 60) + "m"
         if (diff < 86400) return Math.floor(diff / 3600) + "h"
         return Math.floor(diff / 86400) + "d"
@@ -235,7 +308,7 @@ PlasmoidItem {
                     var parsed = JSON.parse(xhr.responseText)
                     if (callback) callback(true, parsed)
                 } catch (e) {
-                    if (callback) callback(false, { error: "JSON inválido" })
+                    if (callback) callback(false, { error: "Invalid JSON" })
                 }
             } else {
                 var errObj = { error: "HTTP " + xhr.status }
@@ -246,12 +319,29 @@ PlasmoidItem {
         xhr.send(payload !== null && payload !== undefined ? JSON.stringify(payload) : null)
     }
 
+    function loadChartRange(sym, rangeKey) {
+        root.chartRange = rangeKey
+        if (rangeKey === "1D") {
+            root.historyChartData = null
+            root.chartLoading = false
+            return
+        }
+        root.chartLoading = true
+        apiRequest("GET", "/chart/" + encodeURIComponent(sym) + "?range=" + encodeURIComponent(rangeKey), null, function(ok, data) {
+            root.chartLoading = false
+            if (ok && data.chart) {
+                root.historyChartData = data.chart
+            }
+        })
+    }
+
     function fetchState() {
         apiRequest("GET", "/state", null, function(ok, data) {
             if (!ok) {
                 root.daemonOnline = false
                 return
             }
+            var prevPrimary = root.primarySymbol
             root.daemonOnline = true
             root.primarySymbol = data.primary_symbol || "NVDA"
             root.pinnedSymbols = data.pinned_symbols || [root.primarySymbol]
@@ -279,8 +369,12 @@ PlasmoidItem {
                 root.alarmAutoPauseSec = Number(cfg.alarm_auto_pause_sec)
             }
             root.newsAlertsEnabled = cfg.news_alerts_enabled !== false
-            root.spikeEnabled = cfg.spike ? (cfg.spike.enabled !== false) : true
+            root.spikeEnabled = cfg.spike ? Boolean(cfg.spike.enabled) : false
             root.spikeWindowPct = cfg.spike ? Number(cfg.spike.window_pct || 2.5) : 2.5
+
+            if (prevPrimary !== root.primarySymbol && root.chartRange !== "1D") {
+                root.loadChartRange(root.primarySymbol, root.chartRange)
+            }
         })
     }
 
@@ -520,7 +614,7 @@ PlasmoidItem {
     }
 
     // =========================================================================
-    // FULL REPRESENTATION: TOP NEWS (MOSAIC / LIST) + BOTTOM (CHART | ALARMS)
+    // FULL REPRESENTATION: TOP NEWS (TRUE MASONRY / LIST) + BOTTOM (CHART | ALARMS)
     // =========================================================================
     fullRepresentation: Rectangle {
         id: fullRoot
@@ -593,12 +687,11 @@ PlasmoidItem {
             spacing: 10
 
             // -----------------------------------------------------------------
-            // 1. TOP HEADER: WATCHLIST + AUTOCOMPLETE + VISTA DROPDOWN + REFRESH
+            // 1. TOP HEADER: WATCHLIST + AUTOCOMPLETE + VIEW DROPDOWN + REFRESH
             // -----------------------------------------------------------------
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 7
-                z: 40
 
                 Flickable {
                     Layout.fillWidth: true
@@ -703,7 +796,9 @@ PlasmoidItem {
                                             }
                                         }
                                         QQC2.ToolTip.visible: pinMa.containsMouse
-                                        QQC2.ToolTip.text: chip.pinned ? "Fijado en barra (clic para quitar)" : "Fijar en la barra"
+                                        QQC2.ToolTip.text: chip.pinned
+                                            ? root.tr("Fijado en barra (clic para quitar)", "Pinned in bar (click to unpin)")
+                                            : root.tr("Fijar en la barra", "Pin to panel bar")
                                     }
 
                                     Rectangle {
@@ -731,7 +826,7 @@ PlasmoidItem {
                                             }
                                         }
                                         QQC2.ToolTip.visible: delSymMa.containsMouse
-                                        QQC2.ToolTip.text: "Eliminar " + chip.modelData
+                                        QQC2.ToolTip.text: root.tr("Eliminar ", "Remove ") + chip.modelData
                                     }
                                 }
                             }
@@ -741,9 +836,8 @@ PlasmoidItem {
 
                 // Autocomplete Ticker Search
                 Item {
-                    Layout.preferredWidth: 205
+                    Layout.preferredWidth: 195
                     height: 28
-                    z: 50
 
                     Rectangle {
                         anchors.fill: parent
@@ -764,7 +858,7 @@ PlasmoidItem {
                                 background: null
                                 color: root.colTextPrimary
                                 placeholderTextColor: root.colTextMuted
-                                placeholderText: "Añadir ticker..."
+                                placeholderText: root.tr("Añadir ticker...", "Add ticker...")
                                 font.pixelSize: 11
                                 onTextEdited: searchDebounce.restart()
                                 onAccepted: {
@@ -796,7 +890,7 @@ PlasmoidItem {
                     }
                 }
 
-                // Vista / Estilo / Tema / Orden Dropdown Trigger
+                // Vista / View Dropdown Trigger
                 Rectangle {
                     id: vistaBtn
                     height: 28
@@ -809,7 +903,7 @@ PlasmoidItem {
                     QQC2.Label {
                         id: vistaLbl
                         anchors.centerIn: parent
-                        text: "Vista " + (root.viewMenuOpen ? "▴" : "▾")
+                        text: root.tr("Vista ", "View ") + (root.viewMenuOpen ? "▴" : "▾")
                         font.pixelSize: 10
                         font.bold: root.viewMenuOpen
                         color: root.colTextPrimary
@@ -847,12 +941,12 @@ PlasmoidItem {
                         onClicked: root.apiRequest("POST", "/refresh", {}, function() { root.fetchState() })
                     }
                     QQC2.ToolTip.visible: refMa.containsMouse
-                    QQC2.ToolTip.text: "Actualizar"
+                    QQC2.ToolTip.text: root.tr("Actualizar", "Refresh")
                 }
             }
 
             // -----------------------------------------------------------------
-            // 2. UPPER SECTION: FULL-WIDTH NEWS (MOSAIC GRID OR COMPACT LIST)
+            // 2. UPPER SECTION: FULL-WIDTH NEWS (TRUE MASONRY OR COMPACT LIST)
             // -----------------------------------------------------------------
             Rectangle {
                 Layout.fillWidth: true
@@ -874,9 +968,9 @@ PlasmoidItem {
 
                         Repeater {
                             model: [
-                                { idx: 0, label: "Destacadas" },
+                                { idx: 0, label: root.tr("Destacadas", "Featured") },
                                 { idx: 1, label: root.primarySymbol },
-                                { idx: 2, label: "Mercado" }
+                                { idx: 2, label: root.tr("Mercado", "Market") }
                             ]
                             delegate: Item {
                                 required property var modelData
@@ -926,7 +1020,7 @@ PlasmoidItem {
                             QQC2.Label {
                                 id: clrLbl
                                 anchors.centerIn: parent
-                                text: root.primaryUnreadNews + " nuevas · Marcar leídas"
+                                text: root.primaryUnreadNews + root.tr(" nuevas · Marcar leídas", " new · Mark read")
                                 font.pixelSize: 9
                                 color: root.colTextSecondary
                             }
@@ -948,7 +1042,6 @@ PlasmoidItem {
                         color: root.colHairline
                     }
 
-                    // --- NEWS VIEWPORT: MOSAIC OR LIST ---
                     Item {
                         id: newsViewport
                         Layout.fillWidth: true
@@ -959,139 +1052,152 @@ PlasmoidItem {
                             anchors.centerIn: parent
                             visible: root.displayedNews.length === 0
                             text: root.newsScopeTab === 2
-                                ? "Cargando noticias del mercado..."
-                                : ("Sin noticias recientes para " + root.primarySymbol)
+                                ? root.tr("Cargando noticias del mercado...", "Loading market news...")
+                                : (root.tr("Sin noticias recientes para ", "No recent news for ") + root.primarySymbol)
                             color: root.colTextMuted
                             font.pixelSize: 11
                         }
 
-                        // MODE A: MOSAIC GRID (fills full width smoothly in 2 or 3 columns)
+                        // MODE A: TRUE MASONRY (2 or 3 independent tight columns, zero vertical gaps)
                         Flickable {
                             id: mosaicFlick
                             visible: root.newsLayout === "mosaic" && root.displayedNews.length > 0
                             anchors.fill: parent
                             contentWidth: width
-                            contentHeight: mosaicGrid.implicitHeight + 6
+                            contentHeight: masonryRow.implicitHeight + 6
                             boundsBehavior: Flickable.StopAtBounds
                             clip: true
+
+                            readonly property int colCount: width >= 720 ? 3 : 2
+                            readonly property int colSpacing: 8
+                            readonly property int colWidth: Math.max(160, Math.floor((width - 10 - (colCount - 1) * colSpacing) / colCount))
+                            readonly property var columnsData: root.newsLayout === "mosaic"
+                                ? root.buildMasonryColumns(root.displayedNews, colCount)
+                                : []
 
                             QQC2.ScrollBar.vertical: QQC2.ScrollBar {
                                 policy: QQC2.ScrollBar.AsNeeded
                             }
 
-                            GridLayout {
-                                id: mosaicGrid
-                                width: Math.max(240, mosaicFlick.width - 10)
-                                columns: width >= 720 ? 3 : 2
-                                columnSpacing: 8
-                                rowSpacing: 8
+                            Row {
+                                id: masonryRow
+                                spacing: mosaicFlick.colSpacing
 
                                 Repeater {
-                                    model: root.newsLayout === "mosaic" ? root.displayedNews : []
+                                    model: mosaicFlick.columnsData
 
-                                    delegate: Rectangle {
-                                        id: mosaicCard
+                                    delegate: Column {
+                                        id: masonryCol
                                         required property var modelData
-                                        readonly property bool hasThumb: Boolean(modelData.thumbnail_url && modelData.thumbnail_url.length > 0) && mThumb.status !== Image.Error
+                                        width: mosaicFlick.colWidth
+                                        spacing: 8
 
-                                        Layout.fillWidth: true
-                                        Layout.alignment: Qt.AlignTop
-                                        implicitHeight: mosaicCardCol.implicitHeight + 16
-                                        radius: 7
-                                        color: mMa.containsMouse ? root.colHover : root.colSurfaceAlt
-                                        border.width: 1
-                                        border.color: root.colHairline
+                                        Repeater {
+                                            model: masonryCol.modelData
 
-                                        ColumnLayout {
-                                            id: mosaicCardCol
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            anchors.margins: 8
-                                            spacing: 6
+                                            delegate: Rectangle {
+                                                id: mosaicCard
+                                                required property var modelData
+                                                readonly property bool hasThumb: Boolean(modelData.thumbnail_url && modelData.thumbnail_url.length > 0) && mThumb.status !== Image.Error
 
-                                            // Full-width card banner image when available
-                                            Rectangle {
-                                                visible: mosaicCard.hasThumb
-                                                Layout.fillWidth: true
-                                                Layout.preferredHeight: 84
-                                                radius: 5
-                                                color: root.colCanvas
-                                                clip: true
+                                                width: masonryCol.width
+                                                height: mosaicCardCol.implicitHeight + 16
+                                                radius: 7
+                                                color: mMa.containsMouse ? root.colHover : root.colSurfaceAlt
+                                                border.width: 1
+                                                border.color: root.colHairline
 
-                                                Image {
-                                                    id: mThumb
+                                                ColumnLayout {
+                                                    id: mosaicCardCol
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.top: parent.top
+                                                    anchors.margins: 8
+                                                    spacing: 5
+
+                                                    Rectangle {
+                                                        visible: mosaicCard.hasThumb
+                                                        Layout.fillWidth: true
+                                                        Layout.preferredHeight: 86
+                                                        radius: 5
+                                                        color: root.colCanvas
+                                                        clip: true
+
+                                                        Image {
+                                                            id: mThumb
+                                                            anchors.fill: parent
+                                                            source: Boolean(modelData.thumbnail_url) ? modelData.thumbnail_url : ""
+                                                            fillMode: Image.PreserveAspectCrop
+                                                            asynchronous: true
+                                                            cache: true
+                                                        }
+                                                    }
+
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 5
+                                                        QQC2.Label {
+                                                            text: modelData.source || ""
+                                                            font.pixelSize: 9
+                                                            font.bold: modelData.source_tier === 1
+                                                            color: modelData.source_tier === 1
+                                                                ? root.colTextPrimary
+                                                                : root.colTextSecondary
+                                                            elide: Text.ElideRight
+                                                            Layout.maximumWidth: 130
+                                                        }
+                                                        QQC2.Label {
+                                                            text: "· " + root.relativeAge(modelData.published_ts)
+                                                            font.pixelSize: 9
+                                                            color: root.colTextMuted
+                                                        }
+                                                        QQC2.Label {
+                                                            visible: Number(modelData.corroborated_by || 1) >= 2
+                                                            text: "· " + modelData.corroborated_by + "m"
+                                                            font.pixelSize: 9
+                                                            color: root.colTextSecondary
+                                                        }
+                                                        Item { Layout.fillWidth: true }
+                                                    }
+
+                                                    QQC2.Label {
+                                                        Layout.fillWidth: true
+                                                        text: modelData.title || ""
+                                                        font.pixelSize: 11
+                                                        font.bold: true
+                                                        color: root.colTextPrimary
+                                                        wrapMode: Text.WordWrap
+                                                        maximumLineCount: 3
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    QQC2.Label {
+                                                        visible: Boolean(modelData.summary && modelData.summary.length > 0)
+                                                        Layout.fillWidth: true
+                                                        text: modelData.summary || ""
+                                                        font.pixelSize: 10
+                                                        color: root.colTextSecondary
+                                                        wrapMode: Text.WordWrap
+                                                        maximumLineCount: 2
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+
+                                                MouseArea {
+                                                    id: mMa
                                                     anchors.fill: parent
-                                                    source: Boolean(modelData.thumbnail_url) ? modelData.thumbnail_url : ""
-                                                    fillMode: Image.PreserveAspectCrop
-                                                    asynchronous: true
-                                                    cache: true
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: Qt.openUrlExternally(modelData.url)
                                                 }
                                             }
-
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 5
-                                                QQC2.Label {
-                                                    text: modelData.source || ""
-                                                    font.pixelSize: 9
-                                                    font.bold: modelData.source_tier === 1
-                                                    color: modelData.source_tier === 1
-                                                        ? root.colTextPrimary
-                                                        : root.colTextSecondary
-                                                    elide: Text.ElideRight
-                                                    Layout.maximumWidth: 130
-                                                }
-                                                QQC2.Label {
-                                                    text: "· " + root.relativeAge(modelData.published_ts)
-                                                    font.pixelSize: 9
-                                                    color: root.colTextMuted
-                                                }
-                                                QQC2.Label {
-                                                    visible: Number(modelData.corroborated_by || 1) >= 2
-                                                    text: "· " + modelData.corroborated_by + "m"
-                                                    font.pixelSize: 9
-                                                    color: root.colTextSecondary
-                                                }
-                                                Item { Layout.fillWidth: true }
-                                            }
-
-                                            QQC2.Label {
-                                                Layout.fillWidth: true
-                                                text: modelData.title || ""
-                                                font.pixelSize: 11
-                                                font.bold: true
-                                                color: root.colTextPrimary
-                                                wrapMode: Text.WordWrap
-                                                maximumLineCount: 3
-                                                elide: Text.ElideRight
-                                            }
-
-                                            QQC2.Label {
-                                                visible: Boolean(modelData.summary && modelData.summary.length > 0)
-                                                Layout.fillWidth: true
-                                                text: modelData.summary || ""
-                                                font.pixelSize: 10
-                                                color: root.colTextSecondary
-                                                wrapMode: Text.WordWrap
-                                                maximumLineCount: 2
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: mMa
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: Qt.openUrlExternally(modelData.url)
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // MODE B: FULL-WIDTH LIST (thumbnail neatly on LEFT next to text, never stranded far right)
+                        // MODE B: FULL-WIDTH LIST (left-aligned thumbnail right next to headline)
                         ListView {
                             id: newsListView
                             visible: root.newsLayout === "list" && root.displayedNews.length > 0
@@ -1128,7 +1234,6 @@ PlasmoidItem {
                                     anchors.rightMargin: 6
                                     spacing: 10
 
-                                    // Left-aligned thumbnail right next to headline
                                     Rectangle {
                                         visible: Boolean(modelData.thumbnail_url && modelData.thumbnail_url.length > 0) && thumbImg.status !== Image.Error
                                         Layout.preferredWidth: 84
@@ -1173,7 +1278,7 @@ PlasmoidItem {
 
                                             QQC2.Label {
                                                 visible: Number(modelData.corroborated_by || 1) >= 2
-                                                text: "· " + modelData.corroborated_by + " medios"
+                                                text: "· " + modelData.corroborated_by + root.tr(" medios", " sources")
                                                 font.pixelSize: 9
                                                 color: root.colTextSecondary
                                             }
@@ -1230,12 +1335,12 @@ PlasmoidItem {
             }
 
             // -----------------------------------------------------------------
-            // 3. LOWER SECTION: 2 COLUMNS — LEFT (PRICE + CHART) | RIGHT (ALARMS)
+            // 3. LOWER SECTION: 2 COLUMNS — LEFT (PRICE + MULTI-RANGE CHART) | RIGHT (ALARMS)
             // -----------------------------------------------------------------
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 228
-                Layout.minimumHeight: 210
+                Layout.preferredHeight: 238
+                Layout.minimumHeight: 215
                 radius: 9
                 color: root.colSurface
                 border.width: 1
@@ -1246,9 +1351,9 @@ PlasmoidItem {
                     anchors.margins: 10
                     spacing: 12
 
-                    // --- BOTTOM LEFT: LIVE PRICE + REAL INTRADAY AREA CHART ---
+                    // --- BOTTOM LEFT: LIVE PRICE + MULTI-RANGE CACHED CHART ---
                     ColumnLayout {
-                        Layout.preferredWidth: Math.max(240, Math.round(fullRoot.width * 0.42))
+                        Layout.preferredWidth: Math.max(250, Math.round(fullRoot.width * 0.43))
                         Layout.fillHeight: true
                         spacing: 5
 
@@ -1292,13 +1397,15 @@ PlasmoidItem {
                             }
                         }
 
+                        // Price + Period Delta + Timeframe Pills (1D | 1W | 1M | 1Y | 5Y)
                         RowLayout {
-                            spacing: 8
+                            Layout.fillWidth: true
+                            spacing: 6
                             QQC2.Label {
                                 text: root.primaryQuote
                                     ? ("$" + Number(root.primaryQuote.price).toFixed(2))
                                     : "..."
-                                font.pixelSize: 23
+                                font.pixelSize: 22
                                 font.bold: true
                                 font.family: "monospace"
                                 color: root.colTextPrimary
@@ -1306,41 +1413,78 @@ PlasmoidItem {
                             Rectangle {
                                 visible: root.primaryQuote !== null
                                 radius: 5
-                                color: (root.primaryQuote && root.primaryQuote.change_pct >= 0)
+                                color: root.activeChartChangePct >= 0
                                     ? Qt.rgba(0.13, 0.77, 0.37, 0.14)
                                     : Qt.rgba(0.94, 0.27, 0.27, 0.14)
-                                implicitWidth: deltaLbl.implicitWidth + 10
-                                implicitHeight: deltaLbl.implicitHeight + 4
+                                implicitWidth: deltaLbl.implicitWidth + 8
+                                implicitHeight: deltaLbl.implicitHeight + 3
 
                                 QQC2.Label {
                                     id: deltaLbl
                                     anchors.centerIn: parent
                                     text: {
-                                        if (!root.primaryQuote) return ""
-                                        var ch = Number(root.primaryQuote.change)
-                                        var p = Number(root.primaryQuote.change_pct)
+                                        var p = Number(root.activeChartChangePct)
                                         var s = p >= 0 ? "+" : ""
-                                        return s + ch.toFixed(2) + " (" + s + p.toFixed(2) + "%)"
+                                        return s + p.toFixed(2) + "%"
                                     }
-                                    font.pixelSize: 11
+                                    font.pixelSize: 10
                                     font.bold: true
-                                    color: (root.primaryQuote && root.primaryQuote.change_pct >= 0)
-                                        ? root.colBull
-                                        : root.colBear
+                                    color: root.activeChartChangePct >= 0 ? root.colBull : root.colBear
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            // Cached chart timeframe pills
+                            Row {
+                                spacing: 2
+                                Repeater {
+                                    model: [
+                                        { key: "1D", es: "1D", en: "1D" },
+                                        { key: "1W", es: "1S", en: "1W" },
+                                        { key: "1M", es: "1M", en: "1M" },
+                                        { key: "1Y", es: "1A", en: "1Y" },
+                                        { key: "5Y", es: "5A", en: "5Y" }
+                                    ]
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool active: root.chartRange === modelData.key
+                                        height: 19
+                                        width: tfLbl.implicitWidth + 8
+                                        radius: 4
+                                        color: active ? root.colHover : "transparent"
+                                        border.width: active ? 1 : 0
+                                        border.color: root.colTextMuted
+
+                                        QQC2.Label {
+                                            id: tfLbl
+                                            anchors.centerIn: parent
+                                            text: root.lang === "en" ? modelData.en : modelData.es
+                                            font.pixelSize: 9
+                                            font.bold: active
+                                            color: active ? root.colTextPrimary : root.colTextMuted
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.loadChartRange(root.primarySymbol, modelData.key)
+                                        }
+                                    }
                                 }
                             }
                         }
 
+                        // Real Area/Line Chart (supports 1D live + cached 1W/1M/1Y/5Y)
                         Canvas {
                             id: mainChartCanvas
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.minimumHeight: 82
 
-                            property var points: root.primaryQuote ? (root.primaryQuote.sparkline || []) : []
-                            property double prevClose: root.primaryQuote ? Number(root.primaryQuote.previous_close || 0) : 0
-                            property bool positive: root.primaryQuote ? (root.primaryQuote.change_pct >= 0) : true
-                            property var alerts: root.filteredTargetAlerts
+                            property var points: root.activeChartPoints
+                            property double prevClose: root.activeChartRef
+                            property bool positive: root.activeChartChangePct >= 0
+                            property var alerts: root.chartRange === "1D" ? root.filteredTargetAlerts : []
 
                             onPointsChanged: requestPaint()
                             onPrevCloseChanged: requestPaint()
@@ -1451,27 +1595,23 @@ PlasmoidItem {
                             visible: root.primaryQuote !== null
 
                             QQC2.Label {
-                                text: root.primaryQuote && root.primaryQuote.day_low !== null
-                                    ? ("Min $" + Number(root.primaryQuote.day_low).toFixed(2))
-                                    : ""
+                                text: root.activeChartLow > 0 ? ("Min $" + root.activeChartLow.toFixed(2)) : ""
                                 font.pixelSize: 9
                                 font.family: "monospace"
                                 color: root.colTextMuted
                             }
                             Item { Layout.fillWidth: true }
                             QQC2.Label {
-                                text: root.primaryQuote
-                                    ? ("Prev $" + Number(root.primaryQuote.previous_close).toFixed(2))
-                                    : ""
+                                text: root.chartLoading
+                                    ? root.tr("Cargando...", "Loading...")
+                                    : (root.activeChartRef > 0 ? ("Ref $" + root.activeChartRef.toFixed(2)) : "")
                                 font.pixelSize: 9
                                 font.family: "monospace"
                                 color: root.colTextMuted
                             }
                             Item { Layout.fillWidth: true }
                             QQC2.Label {
-                                text: root.primaryQuote && root.primaryQuote.day_high !== null
-                                    ? ("Max $" + Number(root.primaryQuote.day_high).toFixed(2))
-                                    : ""
+                                text: root.activeChartHigh > 0 ? ("Max $" + root.activeChartHigh.toFixed(2)) : ""
                                 font.pixelSize: 9
                                 font.family: "monospace"
                                 color: root.colTextMuted
@@ -1496,7 +1636,7 @@ PlasmoidItem {
                             spacing: 4
 
                             QQC2.Label {
-                                text: "Alarmas"
+                                text: root.tr("Alarmas", "Alarms")
                                 font.bold: true
                                 font.pixelSize: 12
                                 color: root.colTextPrimary
@@ -1580,7 +1720,7 @@ PlasmoidItem {
                                 QQC2.Label {
                                     id: testLbl
                                     anchors.centerIn: parent
-                                    text: "Probar"
+                                    text: root.tr("Probar", "Test")
                                     font.pixelSize: 9
                                     color: root.colTextSecondary
                                 }
@@ -1614,7 +1754,9 @@ PlasmoidItem {
                                 spacing: 6
 
                                 QQC2.Label {
-                                    text: (root.soundEnabled && root.alarmVolume > 0) ? "Silenciar" : "Activar"
+                                    text: (root.soundEnabled && root.alarmVolume > 0)
+                                        ? root.tr("Silenciar", "Mute")
+                                        : root.tr("Activar", "Unmute")
                                     font.pixelSize: 9
                                     color: root.colTextSecondary
                                     MouseArea {
@@ -1685,7 +1827,7 @@ PlasmoidItem {
                                     QQC2.Label {
                                         id: pauseLbl
                                         anchors.centerIn: parent
-                                        text: "Pausar"
+                                        text: root.tr("Pausar", "Pause")
                                         font.bold: true
                                         font.pixelSize: 10
                                         color: "#09090B"
@@ -1767,7 +1909,7 @@ PlasmoidItem {
                                     background: null
                                     color: root.colTextPrimary
                                     placeholderTextColor: root.colTextMuted
-                                    placeholderText: "$ Precio"
+                                    placeholderText: root.tr("$ Precio", "$ Price")
                                     font.pixelSize: 11
                                     font.family: "monospace"
                                     inputMethodHints: Qt.ImhFormattedNumbersOnly
@@ -1791,7 +1933,7 @@ PlasmoidItem {
                                     background: null
                                     color: root.colTextPrimary
                                     placeholderTextColor: root.colTextMuted
-                                    placeholderText: "Nota"
+                                    placeholderText: root.tr("Nota", "Note")
                                     font.pixelSize: 11
                                     onAccepted: createAlarmMouse.clicked(null)
                                 }
@@ -1805,7 +1947,7 @@ PlasmoidItem {
 
                                 QQC2.Label {
                                     anchors.centerIn: parent
-                                    text: "Crear"
+                                    text: root.tr("Crear", "Create")
                                     font.bold: true
                                     font.pixelSize: 10
                                     color: root.colPillActiveText
@@ -1819,7 +1961,7 @@ PlasmoidItem {
                                         var raw = targetPriceInput.text.trim().replace(",", ".")
                                         var val = parseFloat(raw)
                                         if (isNaN(val) || val <= 0) {
-                                            root.statusFeedback = "Precio inválido"
+                                            root.statusFeedback = root.tr("Precio inválido", "Invalid price")
                                             return
                                         }
                                         root.statusFeedback = ""
@@ -1866,7 +2008,7 @@ PlasmoidItem {
                             QQC2.Label {
                                 anchors.centerIn: parent
                                 visible: alarmsListView.count === 0
-                                text: "Sin alarmas en " + root.primarySymbol
+                                text: root.tr("Sin alarmas en ", "No alarms for ") + root.primarySymbol
                                 color: root.colTextMuted
                                 font.pixelSize: 10
                             }
@@ -1928,7 +2070,7 @@ PlasmoidItem {
                                         QQC2.Label {
                                             id: rearmLbl
                                             anchors.centerIn: parent
-                                            text: "Rearmar"
+                                            text: root.tr("Rearmar", "Re-arm")
                                             font.pixelSize: 9
                                             color: root.colTextPrimary
                                         }
@@ -1973,7 +2115,6 @@ PlasmoidItem {
             z: 999
             visible: root.viewMenuOpen || (root.showSearchDropdown && root.searchResults.length > 0)
 
-            // Outside-click backdrop closes any open dropdown cleanly
             MouseArea {
                 anchors.fill: parent
                 onClicked: {
@@ -1996,7 +2137,6 @@ PlasmoidItem {
                 border.width: 1
                 border.color: root.colTextSecondary
 
-                // Prevent background click-through
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
@@ -2061,21 +2201,20 @@ PlasmoidItem {
                 }
             }
 
-            // Vista (Estilo / Tema / Orden) Dropdown Overlay
+            // Vista / View Dropdown Overlay (Style, Theme, Sort, Language, Spike Guard)
             Rectangle {
                 visible: root.viewMenuOpen
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.topMargin: 46
                 anchors.rightMargin: 46
-                width: 268
+                width: 276
                 height: menuCol.implicitHeight + 20
                 radius: 8
                 color: root.colSurface
                 border.width: 1
                 border.color: root.colTextMuted
 
-                // Prevent background click-through
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
@@ -2087,11 +2226,12 @@ PlasmoidItem {
                     anchors.margins: 10
                     spacing: 9
 
+                    // Estilo / Style
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
                         QQC2.Label {
-                            text: "Estilo"
+                            text: root.tr("Estilo", "Style")
                             font.pixelSize: 10
                             font.bold: true
                             color: root.colTextSecondary
@@ -2101,8 +2241,8 @@ PlasmoidItem {
                             spacing: 5
                             Repeater {
                                 model: [
-                                    { id: "mosaic", label: "Mosaico" },
-                                    { id: "list", label: "Lista" }
+                                    { id: "mosaic", es: "Mosaico", en: "Masonry" },
+                                    { id: "list", es: "Lista", en: "List" }
                                 ]
                                 delegate: Rectangle {
                                     required property var modelData
@@ -2116,7 +2256,7 @@ PlasmoidItem {
 
                                     QQC2.Label {
                                         anchors.centerIn: parent
-                                        text: modelData.label
+                                        text: root.lang === "en" ? modelData.en : modelData.es
                                         font.pixelSize: 10
                                         font.bold: active
                                         color: active ? root.colPillActiveText : root.colTextPrimary
@@ -2131,11 +2271,12 @@ PlasmoidItem {
                         }
                     }
 
+                    // Tema / Theme
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
                         QQC2.Label {
-                            text: "Tema"
+                            text: root.tr("Tema", "Theme")
                             font.pixelSize: 10
                             font.bold: true
                             color: root.colTextSecondary
@@ -2145,10 +2286,10 @@ PlasmoidItem {
                             spacing: 4
                             Repeater {
                                 model: [
-                                    { id: "oled", label: "Negro" },
-                                    { id: "graphite", label: "Grafito" },
-                                    { id: "light", label: "Claro" },
-                                    { id: "system", label: "Sistema" }
+                                    { id: "oled", es: "Negro", en: "Black" },
+                                    { id: "graphite", es: "Grafito", en: "Graphite" },
+                                    { id: "light", es: "Claro", en: "Light" },
+                                    { id: "system", es: "Sistema", en: "System" }
                                 ]
                                 delegate: Rectangle {
                                     required property var modelData
@@ -2162,7 +2303,7 @@ PlasmoidItem {
 
                                     QQC2.Label {
                                         anchors.centerIn: parent
-                                        text: modelData.label
+                                        text: root.lang === "en" ? modelData.en : modelData.es
                                         font.pixelSize: 9
                                         font.bold: active
                                         color: active ? root.colPillActiveText : root.colTextPrimary
@@ -2177,11 +2318,12 @@ PlasmoidItem {
                         }
                     }
 
+                    // Orden / Sort
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
                         QQC2.Label {
-                            text: "Orden"
+                            text: root.tr("Orden", "Sort")
                             font.pixelSize: 10
                             font.bold: true
                             color: root.colTextSecondary
@@ -2191,9 +2333,9 @@ PlasmoidItem {
                             spacing: 4
                             Repeater {
                                 model: [
-                                    { id: "relevance", label: "Relevancia" },
-                                    { id: "recent", label: "Recientes" },
-                                    { id: "sources", label: "Medios" }
+                                    { id: "relevance", es: "Relevancia", en: "Relevance" },
+                                    { id: "recent", es: "Recientes", en: "Recent" },
+                                    { id: "sources", es: "Medios", en: "Sources" }
                                 ]
                                 delegate: Rectangle {
                                     required property var modelData
@@ -2207,7 +2349,7 @@ PlasmoidItem {
 
                                     QQC2.Label {
                                         anchors.centerIn: parent
-                                        text: modelData.label
+                                        text: root.lang === "en" ? modelData.en : modelData.es
                                         font.pixelSize: 9
                                         font.bold: active
                                         color: active ? root.colPillActiveText : root.colTextPrimary
@@ -2217,6 +2359,89 @@ PlasmoidItem {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: Plasmoid.configuration.newsSort = modelData.id
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Idioma / Language
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        QQC2.Label {
+                            text: root.tr("Idioma", "Language")
+                            font.pixelSize: 10
+                            font.bold: true
+                            color: root.colTextSecondary
+                        }
+                        Item { Layout.fillWidth: true }
+                        Repeater {
+                            model: [
+                                { id: "es", label: "Español" },
+                                { id: "en", label: "English" }
+                            ]
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property bool active: root.lang === modelData.id
+                                height: 24
+                                implicitWidth: langLbl.implicitWidth + 14
+                                radius: 5
+                                color: active ? root.colPillActive : root.colSurfaceAlt
+                                border.width: active ? 0 : 1
+                                border.color: root.colHairline
+
+                                QQC2.Label {
+                                    id: langLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    font.pixelSize: 9
+                                    font.bold: active
+                                    color: active ? root.colPillActiveText : root.colTextPrimary
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Plasmoid.configuration.language = modelData.id
+                                }
+                            }
+                        }
+                    }
+
+                    // Automatic sudden-move spike alerts toggle
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        QQC2.Label {
+                            text: root.tr("Alertas automáticas por picos", "Auto spike alerts")
+                            font.pixelSize: 10
+                            color: root.colTextSecondary
+                            Layout.fillWidth: true
+                        }
+                        Rectangle {
+                            height: 22
+                            implicitWidth: spkLbl.implicitWidth + 14
+                            radius: 5
+                            color: root.spikeEnabled ? root.colPillActive : root.colSurfaceAlt
+                            border.width: root.spikeEnabled ? 0 : 1
+                            border.color: root.colHairline
+
+                            QQC2.Label {
+                                id: spkLbl
+                                anchors.centerIn: parent
+                                text: root.spikeEnabled ? "ON" : "OFF"
+                                font.pixelSize: 9
+                                font.bold: true
+                                color: root.spikeEnabled ? root.colPillActiveText : root.colTextMuted
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var next = !root.spikeEnabled
+                                    root.spikeEnabled = next
+                                    root.apiRequest("POST", "/settings", { spike_enabled: next }, function() {
+                                        root.fetchState()
+                                    })
                                 }
                             }
                         }

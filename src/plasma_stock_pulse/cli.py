@@ -107,6 +107,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status", help="Muestra precios actuales, tickers fijados en barra y alarmas")
+    sub.add_parser("waybar", help="Salida JSON lista para módulo custom de Waybar / Hyprland")
     sub.add_parser("pause", help="Pausa inmediatamente cualquier alarma sonando")
     sub.add_parser("ack", help="Alias de pause")
     sub.add_parser("refresh", help="Fuerza actualización inmediata de precios y noticias")
@@ -165,6 +166,27 @@ def main() -> None:
 
     if args.cmd == "status":
         cmd_status(args.port)
+    elif args.cmd == "waybar":
+        st = _request("GET", f"{base}/state")
+        pinned = st.get("pinned_symbols") or [st["primary_symbol"]]
+        parts = []
+        tooltip_lines = [f"Session: {st['session']}"]
+        css_class = "neutral"
+        for sym in pinned:
+            q = st["quotes"].get(sym)
+            if not q:
+                parts.append(f"{sym} ...")
+                continue
+            sign = "+" if q["change_pct"] >= 0 else ""
+            parts.append(f"{sym} ${q['price']:.2f} {sign}{q['change_pct']:.2f}%")
+            tooltip_lines.append(f"{sym}: ${q['price']:.2f} ({sign}{q['change_pct']:.2f}%) [{q['session']}]")
+        if st.get("active_alerts"):
+            css_class = "alert"
+            tooltip_lines.append("")
+            tooltip_lines.append(st["active_alerts"][0]["title"])
+        elif st.get("primary_quote"):
+            css_class = "up" if st["primary_quote"]["change_pct"] >= 0 else "down"
+        print(json.dumps({"text": "  |  ".join(parts), "tooltip": "\n".join(tooltip_lines), "class": css_class}))
     elif args.cmd in ("ack", "pause"):
         res = _request("POST", f"{base}/ack", {})
         print(f"Alarmas pausadas: {res.get('acknowledged', 0)}")

@@ -1,6 +1,6 @@
 import unittest
 
-from plasma_stock_pulse.providers import parse_yahoo_chart_payload
+from plasma_stock_pulse.providers import parse_yahoo_chart_payload, parse_yahoo_history_payload
 
 
 class TestProviders(unittest.TestCase):
@@ -71,6 +71,22 @@ class TestProviders(unittest.TestCase):
 
     def test_malformed_payload_returns_none(self) -> None:
         self.assertIsNone(parse_yahoo_chart_payload("NVDA", {"chart": {"result": []}}))
+
+    def test_parse_history_series_for_multi_range_chart(self) -> None:
+        payload = self._sample_payload(
+            regular_price=160.0,
+            prev_close=140.0,
+            timestamps=[1, 2, 3, 4],
+            closes=[142.0, 148.0, 155.0, 160.0],
+        )
+        hist = parse_yahoo_history_payload("NVDA", "1M", payload)
+        self.assertIsNotNone(hist)
+        assert hist is not None
+        self.assertEqual(hist["range"], "1M")
+        self.assertEqual(len(hist["points"]), 4)
+        self.assertAlmostEqual(hist["low"], 142.0)
+        self.assertAlmostEqual(hist["high"], 160.0)
+        self.assertGreater(hist["change_pct"], 0.0)
 
 
 if __name__ == "__main__":

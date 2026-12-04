@@ -77,7 +77,7 @@ class TargetAlert:
 
 @dataclass
 class SpikeConfig:
-    enabled: bool = True
+    enabled: bool = False
     window_minutes: int = 15
     window_pct: float = 2.5
     intraday_pct: float = 4.5
@@ -89,7 +89,7 @@ class SpikeConfig:
     @classmethod
     def from_dict(cls, data: dict) -> SpikeConfig:
         return cls(
-            enabled=bool(data.get("enabled", True)),
+            enabled=bool(data.get("enabled", False)),
             window_minutes=max(1, int(data.get("window_minutes", 15))),
             window_pct=max(0.2, float(data.get("window_pct", 2.5))),
             intraday_pct=max(0.5, float(data.get("intraday_pct", 4.5))),
