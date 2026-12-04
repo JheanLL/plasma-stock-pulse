@@ -6,6 +6,8 @@
 [![Platform: Linux](https://img.shields.io/badge/Platform-Linux-blue.svg)](#compatibility)
 [![KDE Plasma 6](https://img.shields.io/badge/Desktop-KDE%20Plasma%206-1D99F3.svg)](#installation)
 
+![Plasma Stock Pulse on KDE Plasma 6 Panel](docs/screenshots/panel-bar.png)
+
 Keep one or multiple pinned stocks with live mini-sparklines directly on your KDE Plasma 6 panel bar without clicking, track **Pre-Market, Regular, and After-Hours** trading (`04:00–20:00 ET`), read direct-URL breaking news ranked by publisher authority and multi-source consensus, and trigger volume-controlled, auto-pausing price alarms — using ~30 MB of RAM and hibernating automatically when markets close.
 
 ---
