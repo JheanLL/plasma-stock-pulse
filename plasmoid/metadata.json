@@ -8,13 +8,13 @@
             }
         ],
         "Category": "Online Services",
-        "Description": "Real-time stock ticker, target-price alerts, and breaking news monitor for KDE Plasma 6",
-        "Description[es]": "Ticker bursátil en tiempo real, alertas de precio objetivo y noticias relevantes para KDE Plasma 6",
+        "Description": "Live stock ticker, price alarms and news",
+        "Description[es]": "Precios en vivo, alarmas y noticias",
         "EnabledByDefault": true,
         "Icon": "office-chart-line",
         "Id": "org.jheanll.stockpulse",
         "License": "MIT",
-        "Name": "Plasma Stock Pulse",
+        "Name": "Stock Pulse",
         "Version": "0.1.0",
         "Website": "https://github.com/JheanLL/plasma-stock-pulse"
     },
