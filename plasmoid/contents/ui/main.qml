@@ -25,6 +25,11 @@ PlasmoidItem {
     readonly property string lang: Plasmoid.configuration.language || "es"
     readonly property bool isLightTheme: themeMode === "light"
 
+    function proxyThumb(url) {
+        if (!url || url.length === 0) return ""
+        return root.apiBase + "/img?url=" + encodeURIComponent(url)
+    }
+
     function tr(esText, enText) {
         return root.lang === "en" ? enText : esText
     }
@@ -1365,7 +1370,7 @@ PlasmoidItem {
                                                         Image {
                                                             id: mThumb
                                                             anchors.fill: parent
-                                                            source: Boolean(modelData.thumbnail_url) ? modelData.thumbnail_url : ""
+                                                            source: root.proxyThumb(modelData.thumbnail_url)
                                                             fillMode: Image.PreserveAspectCrop
                                                             asynchronous: true
                                                             cache: true
@@ -1485,7 +1490,7 @@ PlasmoidItem {
                                         Image {
                                             id: thumbImg
                                             anchors.fill: parent
-                                            source: Boolean(modelData.thumbnail_url) ? modelData.thumbnail_url : ""
+                                            source: root.proxyThumb(modelData.thumbnail_url)
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true

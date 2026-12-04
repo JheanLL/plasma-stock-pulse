@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -141,11 +141,14 @@ impl DaemonInner {
     }
 }
 
+type CachedImage = (i64, String, Vec<u8>);
+
 pub struct AppState {
     pub inner: Mutex<DaemonInner>,
     pub http: Client,
     pub notifier: DesktopNotifier,
     pub chart_cache: ChartCache,
+    pub img_cache: Mutex<HashMap<String, CachedImage>>,
     pub finnhub_api_key: String,
     pub wake_quotes: Notify,
     pub wake_news: Notify,
@@ -182,6 +185,7 @@ impl AppState {
             http,
             notifier: DesktopNotifier::new(dry_run_notifier),
             chart_cache: ChartCache::new(),
+            img_cache: Mutex::new(HashMap::new()),
             finnhub_api_key: finnhub_api_key.trim().to_string(),
             wake_quotes: Notify::new(),
             wake_news: Notify::new(),
@@ -641,6 +645,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/health", get(handle_health))
         .route("/state", get(handle_state))
         .route("/ws", get(handle_ws))
+        .route("/img", get(handle_img))
         .route("/search", get(handle_search))
         .route("/chart/{symbol}", get(handle_chart))
         .route("/alerts", post(handle_add_alert))
@@ -724,6 +729,117 @@ async fn ws_session(mut socket: WebSocket, st: Arc<AppState>) {
             }
         }
     }
+}
+
+#[derive(Deserialize)]
+struct ImgQuery {
+    #[serde(default)]
+    url: String,
+}
+
+fn is_safe_public_img_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let host = rest.split('/').next()?.split(':').next()?.to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host.starts_with("169.254.")
+        || host.starts_with('[')
+        || !host.contains('.')
+    {
+        return None;
+    }
+    Some(host)
+}
+
+async fn handle_img(
+    State(st): State<Arc<AppState>>,
+    Query(params): Query<ImgQuery>,
+) -> impl IntoResponse {
+    let url = params.url.trim().to_string();
+    let Some(host) = is_safe_public_img_url(&url) else {
+        return (StatusCode::BAD_REQUEST, [(header::CONTENT_TYPE, "text/plain".to_string())], Vec::new());
+    };
+
+    let now = Utc::now().timestamp();
+    {
+        let cache = st.img_cache.lock().await;
+        if let Some((exp, ct, bytes)) = cache.get(&url) {
+            if *exp > now {
+                return (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, ct.clone())],
+                    bytes.clone(),
+                );
+            }
+        }
+    }
+
+    let referer = if host.ends_with("investing.com") {
+        "https://www.investing.com/".to_string()
+    } else {
+        format!("https://{host}/")
+    };
+
+    let resp = st
+        .http
+        .get(&url)
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+        .header("Referer", referer)
+        .header("Accept", "image/webp,image/png,image/jpeg,image/*,*/*;q=0.8")
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await;
+
+    let Ok(resp) = resp else {
+        return (StatusCode::BAD_GATEWAY, [(header::CONTENT_TYPE, "text/plain".to_string())], Vec::new());
+    };
+    if !resp.status().is_success() {
+        return (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/plain".to_string())], Vec::new());
+    }
+
+    let ct = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_string();
+    if !ct.to_ascii_lowercase().starts_with("image/") {
+        return (StatusCode::UNSUPPORTED_MEDIA_TYPE, [(header::CONTENT_TYPE, "text/plain".to_string())], Vec::new());
+    }
+
+    let Ok(bytes) = resp.bytes().await else {
+        return (StatusCode::BAD_GATEWAY, [(header::CONTENT_TYPE, "text/plain".to_string())], Vec::new());
+    };
+    if bytes.is_empty() || bytes.len() > 768 * 1024 {
+        return (StatusCode::PAYLOAD_TOO_LARGE, [(header::CONTENT_TYPE, "text/plain".to_string())], Vec::new());
+    }
+
+    let data = bytes.to_vec();
+    {
+        let mut cache = st.img_cache.lock().await;
+        cache.retain(|_, (exp, _, _)| *exp > now);
+        if cache.len() >= 64 {
+            if let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, (exp, _, _))| *exp)
+                .map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(url, (now + 1800, ct.clone(), data.clone()));
+    }
+
+    (StatusCode::OK, [(header::CONTENT_TYPE, ct)], data)
 }
 
 #[derive(Deserialize)]
