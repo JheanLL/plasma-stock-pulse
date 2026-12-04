@@ -16,26 +16,81 @@ from typing import Optional
 from .config_store import ConfigStore
 from .models import ActiveAlertEvent, NewsItem, Quote
 from .news import IMPACT_RANK
-from .tones import TONE_PRESETS, ensure_tone_wav
 
 logger = logging.getLogger(__name__)
 
+SYSTEM_SOUND_DIRS = (
+    Path("/usr/share/sounds/ocean/stereo"),
+    Path("/usr/share/sounds/freedesktop/stereo"),
+)
+DEFAULT_SYSTEM_SOUNDS = (
+    "alarm-clock-elapsed",
+    "bell",
+    "complete",
+    "dialog-warning",
+)
 
-def resolve_alert_sound(sound_pref: str = "pulse") -> Optional[str]:
-    """Resolve a built-in synthesized MIT tone preset or custom local audio file path."""
+
+def resolve_alert_sound(sound_pref: str = "alarm-clock-elapsed") -> Optional[str]:
+    """Resolve user's system XDG alarm sound (Ocean / Freedesktop) or custom file path."""
     override = os.environ.get("PLASMA_STOCK_PULSE_SOUND", "").strip()
     if override and Path(override).expanduser().is_file():
         return str(Path(override).expanduser())
 
-    pref = (sound_pref or "pulse").strip()
+    pref = (sound_pref or "alarm-clock-elapsed").strip()
     if pref:
         custom_path = Path(pref).expanduser()
         if custom_path.is_file():
             return str(custom_path)
-        if pref.lower() in TONE_PRESETS:
-            return str(ensure_tone_wav(pref.lower()))
+        for sdir in SYSTEM_SOUND_DIRS:
+            for ext in (".oga", ".ogg", ".wav"):
+                cand = sdir / f"{pref}{ext}"
+                if cand.is_file():
+                    return str(cand)
 
-    return str(ensure_tone_wav("pulse"))
+    for name in DEFAULT_SYSTEM_SOUNDS:
+        for sdir in SYSTEM_SOUND_DIRS:
+            cand = sdir / f"{name}.oga"
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
+async def is_do_not_disturb_active() -> bool:
+    """Check KDE Plasma / XDG Do Not Disturb (`Inhibited`) state via D-Bus."""
+    qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
+    busctl = shutil.which("busctl")
+    if qdbus:
+        cmd = [
+            qdbus,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications.Inhibited",
+        ]
+    elif busctl:
+        cmd = [
+            busctl,
+            "--user",
+            "get-property",
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Inhibited",
+        ]
+    else:
+        return False
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=1.5)
+        text = out.decode("utf-8", errors="ignore").strip().lower()
+        return text == "true" or text.endswith(" true")
+    except Exception:
+        return False
 
 
 class DesktopNotifier:
@@ -144,14 +199,18 @@ class DesktopNotifier:
         desktop_enabled: bool = True,
         volume: float = 0.7,
         duration_sec: int = 3,
-        sound_pref: str = "bell",
+        sound_pref: str = "alarm-clock-elapsed",
     ) -> None:
+        dnd = await is_do_not_disturb_active()
+
         if desktop_enabled and self.notify_bin:
             icon = "dialog-warning" if urgency == "critical" else "office-chart-line"
+            # Respect Do Not Disturb: avoid forcing critical popup urgency when DND is active
+            eff_urgency = "normal" if dnd else urgency
             cmd = [
                 self.notify_bin,
                 "-u",
-                urgency,
+                eff_urgency,
                 "-a",
                 "Plasma Stock Pulse",
                 "-i",
@@ -161,7 +220,7 @@ class DesktopNotifier:
             ]
             asyncio.create_task(self._run_notify_cmd(cmd))
 
-        if play_sound:
+        if play_sound and not dnd:
             await self._play_sound(volume=volume, duration_sec=duration_sec, sound_pref=sound_pref)
 
     @staticmethod

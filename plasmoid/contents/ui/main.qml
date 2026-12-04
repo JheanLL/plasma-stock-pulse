@@ -1777,109 +1777,57 @@ PlasmoidItem {
                         Rectangle {
                             visible: root.volumeExpanded
                             Layout.fillWidth: true
-                            implicitHeight: volDrawerCol.implicitHeight + 10
+                            height: 28
                             radius: 6
                             color: root.colCanvas
                             border.width: 1
                             border.color: root.colHairline
 
-                            ColumnLayout {
-                                id: volDrawerCol
+                            RowLayout {
                                 anchors.fill: parent
-                                anchors.margins: 5
-                                spacing: 5
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                spacing: 6
 
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-
-                                    QQC2.Label {
-                                        text: (root.soundEnabled && root.alarmVolume > 0)
-                                            ? root.tr("Silenciar", "Mute")
-                                            : root.tr("Activar", "Unmute")
-                                        font.pixelSize: 9
-                                        color: root.colTextSecondary
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                root.apiRequest("POST", "/settings", { sound_enabled: !root.soundEnabled }, function() {
-                                                    root.fetchState()
-                                                })
-                                            }
+                                QQC2.Label {
+                                    text: (root.soundEnabled && root.alarmVolume > 0)
+                                        ? root.tr("Silenciar", "Mute")
+                                        : root.tr("Activar", "Unmute")
+                                    font.pixelSize: 9
+                                    color: root.colTextSecondary
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.apiRequest("POST", "/settings", { sound_enabled: !root.soundEnabled }, function() {
+                                                root.fetchState()
+                                            })
                                         }
-                                    }
-
-                                    QQC2.Slider {
-                                        id: volumeSlider
-                                        Layout.fillWidth: true
-                                        from: 0.0
-                                        to: 1.0
-                                        stepSize: 0.05
-                                        value: root.alarmVolume
-                                        onMoved: {
-                                            root.alarmVolume = value
-                                            root.apiRequest("POST", "/settings", {
-                                                alarm_volume: Number(value.toFixed(2)),
-                                                sound_enabled: value > 0
-                                            }, null)
-                                        }
-                                    }
-
-                                    QQC2.Label {
-                                        text: Math.round(volumeSlider.value * 100) + "%"
-                                        font.pixelSize: 9
-                                        font.family: "monospace"
-                                        color: root.colTextPrimary
-                                        Layout.preferredWidth: 28
                                     }
                                 }
 
-                                // XDG system sound theme selector (Ocean / Freedesktop)
-                                RowLayout {
+                                QQC2.Slider {
+                                    id: volumeSlider
                                     Layout.fillWidth: true
-                                    spacing: 4
-                                    QQC2.Label {
-                                        text: root.tr("Tono:", "Tone:")
-                                        font.pixelSize: 9
-                                        color: root.colTextMuted
+                                    from: 0.0
+                                    to: 1.0
+                                    stepSize: 0.05
+                                    value: root.alarmVolume
+                                    onMoved: {
+                                        root.alarmVolume = value
+                                        root.apiRequest("POST", "/settings", {
+                                            alarm_volume: Number(value.toFixed(2)),
+                                            sound_enabled: value > 0
+                                        }, null)
                                     }
-                                    Repeater {
-                                        model: [
-                                            { id: "pulse", label: "Pulse" },
-                                            { id: "chime", label: "Chime" },
-                                            { id: "beacon", label: "Beacon" },
-                                            { id: "classic", label: "Classic" }
-                                        ]
-                                        delegate: Rectangle {
-                                            required property var modelData
-                                            readonly property bool active: root.alarmSound === modelData.id
-                                            height: 18
-                                            implicitWidth: sndLbl.implicitWidth + 10
-                                            radius: 4
-                                            color: active ? root.colPillActive : root.colSurfaceAlt
+                                }
 
-                                            QQC2.Label {
-                                                id: sndLbl
-                                                anchors.centerIn: parent
-                                                text: modelData.label
-                                                font.pixelSize: 9
-                                                font.bold: active
-                                                color: active ? root.colPillActiveText : root.colTextSecondary
-                                            }
-                                            MouseArea {
-                                                anchors.fill: parent
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    root.alarmSound = modelData.id
-                                                    root.apiRequest("POST", "/settings", { alarm_sound: modelData.id }, function() {
-                                                        root.fetchState()
-                                                    })
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Item { Layout.fillWidth: true }
+                                QQC2.Label {
+                                    text: Math.round(volumeSlider.value * 100) + "%"
+                                    font.pixelSize: 9
+                                    font.family: "monospace"
+                                    color: root.colTextPrimary
+                                    Layout.preferredWidth: 28
                                 }
                             }
                         }
