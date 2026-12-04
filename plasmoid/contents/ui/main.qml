@@ -992,7 +992,8 @@ PlasmoidItem {
                         spacing: 4
 
                         Kirigami.Icon {
-                            source: "languages"
+                            source: "globe-symbolic"
+                            isMask: true
                             implicitWidth: 14
                             implicitHeight: 14
                             color: root.colTextSecondary
