@@ -17,7 +17,7 @@ optdepends=(
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 install=plasma-stock-pulse.install
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('90524a5105afc670fc84c97f8af2db15562ae47e1300915acb560f9b438bce48')
+sha256sums=('bd6402da6942886ce9a1788e9001c4fb232cf091efda33c50a9a7f03f293f9e2')
 
 build() {
     cd "${pkgname}-${pkgver}"
