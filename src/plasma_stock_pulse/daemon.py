@@ -474,6 +474,10 @@ class StockPulseDaemon:
             cfg.sound_enabled = bool(body["sound_enabled"])
             if not cfg.sound_enabled:
                 await self.alerts.notifier.stop_sound()
+        if "alarm_sound" in body:
+            val = str(body["alarm_sound"]).strip()
+            if val:
+                cfg.alarm_sound = val[:200]
         if "alarm_volume" in body:
             cfg.alarm_volume = max(0.0, min(1.0, round(float(body["alarm_volume"]), 2)))
         if "alarm_auto_pause_sec" in body:

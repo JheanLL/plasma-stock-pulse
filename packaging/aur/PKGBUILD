@@ -9,6 +9,7 @@ license=('MIT')
 depends=('python>=3.11' 'python-aiohttp')
 optdepends=(
     'plasma-desktop: KDE Plasma 6 panel widget (Plasmoid)'
+    'sound-theme-freedesktop: standard XDG notification sounds'
     'libnotify: native desktop notifications'
     'pipewire: alarm audio playback with volume control (pw-play)'
     'waybar: custom bar integration via stock-pulse-ctl waybar'

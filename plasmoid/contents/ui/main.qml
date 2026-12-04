@@ -100,16 +100,22 @@ PlasmoidItem {
     property var generalNewsList: []
 
     property bool soundEnabled: true
+    property string alarmSound: "bell"
     property double alarmVolume: 0.7
     property int alarmAutoPauseSec: 3
     property bool newsAlertsEnabled: true
     property bool spikeEnabled: false
     property double spikeWindowPct: 2.5
 
-    // Chart timeframe state ("1D", "1W", "1M", "1Y", "5Y")
+    // Chart timeframe state ("1D", "1W", "1M", "1Y", "5Y") + client-side cache (zero flicker)
     property string chartRange: "1D"
     property var historyChartData: null
+    property var chartCache: ({})
     property bool chartLoading: false
+
+    // Stable news model (only updates when article IDs/order actually change -> zero Masonry flicker)
+    property var stableNewsList: []
+    property string lastNewsSig: ""
 
     // UI state: 0 = Featured, 1 = Ticker, 2 = Market
     property int newsScopeTab: 0
@@ -123,48 +129,48 @@ PlasmoidItem {
     readonly property bool hasRingingAlarm: Boolean(activeAlerts && activeAlerts.length > 0)
     readonly property int primaryUnreadNews: Number(unreadNewsMap[primarySymbol] || 0)
 
-    // Active chart series (live intraday for 1D, TTL-cached history for 1W/1M/1Y/5Y)
+    // Active chart series (keeps previous chart smoothly while loading new range -> zero flash)
     readonly property var activeChartPoints: {
         if (chartRange === "1D") {
             return primaryQuote ? (primaryQuote.sparkline || []) : []
         }
-        if (historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
-            return historyChartData.points || []
+        if (historyChartData && historyChartData.points && historyChartData.points.length >= 2) {
+            return historyChartData.points
         }
         return primaryQuote ? (primaryQuote.sparkline || []) : []
     }
     readonly property double activeChartRef: {
-        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+        if (chartRange !== "1D" && historyChartData) {
             return Number(historyChartData.reference_price || 0)
         }
         return primaryQuote ? Number(primaryQuote.previous_close || 0) : 0
     }
     readonly property double activeChartLow: {
-        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+        if (chartRange !== "1D" && historyChartData) {
             return Number(historyChartData.low || 0)
         }
         return (primaryQuote && primaryQuote.day_low !== null) ? Number(primaryQuote.day_low) : 0
     }
     readonly property double activeChartHigh: {
-        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+        if (chartRange !== "1D" && historyChartData) {
             return Number(historyChartData.high || 0)
         }
         return (primaryQuote && primaryQuote.day_high !== null) ? Number(primaryQuote.day_high) : 0
     }
     readonly property double activeChartChange: {
-        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+        if (chartRange !== "1D" && historyChartData) {
             return Number(historyChartData.change || 0)
         }
         return primaryQuote ? Number(primaryQuote.change || 0) : 0
     }
     readonly property double activeChartChangePct: {
-        if (chartRange !== "1D" && historyChartData && historyChartData.symbol === primarySymbol && historyChartData.range === chartRange) {
+        if (chartRange !== "1D" && historyChartData) {
             return Number(historyChartData.change_pct || 0)
         }
         return primaryQuote ? Number(primaryQuote.change_pct || 0) : 0
     }
 
-    readonly property var displayedNews: {
+    function syncStableNews() {
         var raw = []
         if (newsScopeTab === 0) {
             var imp = importantNewsMap[primarySymbol] || []
@@ -195,8 +201,20 @@ PlasmoidItem {
                 return Number(b.published_ts || 0) - Number(a.published_ts || 0)
             })
         }
-        return copy
+
+        var ids = []
+        for (var i = 0; i < copy.length; i++) {
+            ids.push(copy[i].id || copy[i].title)
+        }
+        var sig = root.primarySymbol + "|" + root.newsScopeTab + "|" + root.newsSort + "|" + ids.join(",")
+        if (sig !== root.lastNewsSig) {
+            root.lastNewsSig = sig
+            root.stableNewsList = copy
+        }
     }
+
+    onNewsScopeTabChanged: syncStableNews()
+    onNewsSortChanged: syncStableNews()
 
     // True shortest-column Masonry partitioning for N columns
     function buildMasonryColumns(items, colCount) {
@@ -326,11 +344,20 @@ PlasmoidItem {
             root.chartLoading = false
             return
         }
+        var cacheKey = sym + ":" + rangeKey
+        if (root.chartCache[cacheKey]) {
+            root.historyChartData = root.chartCache[cacheKey]
+            root.chartLoading = false
+            return
+        }
         root.chartLoading = true
         apiRequest("GET", "/chart/" + encodeURIComponent(sym) + "?range=" + encodeURIComponent(rangeKey), null, function(ok, data) {
             root.chartLoading = false
             if (ok && data.chart) {
-                root.historyChartData = data.chart
+                root.chartCache[cacheKey] = data.chart
+                if (root.primarySymbol === sym && root.chartRange === rangeKey) {
+                    root.historyChartData = data.chart
+                }
             }
         })
     }
@@ -362,6 +389,9 @@ PlasmoidItem {
             root.symbolsList = cfg.symbols || ["NVDA"]
             root.targetAlerts = cfg.target_alerts || []
             root.soundEnabled = cfg.sound_enabled !== false
+            if (cfg.alarm_sound !== undefined) {
+                root.alarmSound = String(cfg.alarm_sound || "bell")
+            }
             if (cfg.alarm_volume !== undefined) {
                 root.alarmVolume = Number(cfg.alarm_volume)
             }
@@ -371,6 +401,8 @@ PlasmoidItem {
             root.newsAlertsEnabled = cfg.news_alerts_enabled !== false
             root.spikeEnabled = cfg.spike ? Boolean(cfg.spike.enabled) : false
             root.spikeWindowPct = cfg.spike ? Number(cfg.spike.window_pct || 2.5) : 2.5
+
+            root.syncStableNews()
 
             if (prevPrimary !== root.primarySymbol && root.chartRange !== "1D") {
                 root.loadChartRange(root.primarySymbol, root.chartRange)
@@ -1050,7 +1082,7 @@ PlasmoidItem {
 
                         QQC2.Label {
                             anchors.centerIn: parent
-                            visible: root.displayedNews.length === 0
+                            visible: root.stableNewsList.length === 0
                             text: root.newsScopeTab === 2
                                 ? root.tr("Cargando noticias del mercado...", "Loading market news...")
                                 : (root.tr("Sin noticias recientes para ", "No recent news for ") + root.primarySymbol)
@@ -1061,7 +1093,7 @@ PlasmoidItem {
                         // MODE A: TRUE MASONRY (2 or 3 independent tight columns, zero vertical gaps)
                         Flickable {
                             id: mosaicFlick
-                            visible: root.newsLayout === "mosaic" && root.displayedNews.length > 0
+                            visible: root.newsLayout === "mosaic" && root.stableNewsList.length > 0
                             anchors.fill: parent
                             contentWidth: width
                             contentHeight: masonryRow.implicitHeight + 6
@@ -1072,7 +1104,7 @@ PlasmoidItem {
                             readonly property int colSpacing: 8
                             readonly property int colWidth: Math.max(160, Math.floor((width - 10 - (colCount - 1) * colSpacing) / colCount))
                             readonly property var columnsData: root.newsLayout === "mosaic"
-                                ? root.buildMasonryColumns(root.displayedNews, colCount)
+                                ? root.buildMasonryColumns(root.stableNewsList, colCount)
                                 : []
 
                             QQC2.ScrollBar.vertical: QQC2.ScrollBar {
@@ -1200,10 +1232,10 @@ PlasmoidItem {
                         // MODE B: FULL-WIDTH LIST (left-aligned thumbnail right next to headline)
                         ListView {
                             id: newsListView
-                            visible: root.newsLayout === "list" && root.displayedNews.length > 0
+                            visible: root.newsLayout === "list" && root.stableNewsList.length > 0
                             anchors.fill: parent
                             clip: true
-                            model: root.newsLayout === "list" ? root.displayedNews : []
+                            model: root.newsLayout === "list" ? root.stableNewsList : []
                             spacing: 0
                             boundsBehavior: Flickable.StopAtBounds
 
@@ -1648,10 +1680,10 @@ PlasmoidItem {
                                 spacing: 2
                                 Repeater {
                                     model: [
-                                        { sec: 3, label: "3s" },
-                                        { sec: 5, label: "5s" },
-                                        { sec: 10, label: "10s" },
-                                        { sec: 0, label: "Man" }
+                                        { sec: 3, label: "3s", tipEs: "Pausar a los 3 s", tipEn: "Pause after 3s" },
+                                        { sec: 5, label: "5s", tipEs: "Pausar a los 5 s", tipEn: "Pause after 5s" },
+                                        { sec: 10, label: "10s", tipEs: "Pausar a los 10 s", tipEn: "Pause after 10s" },
+                                        { sec: 0, label: "∞", tipEs: "Sin límite (hasta pausar)", tipEn: "No limit (until paused)" }
                                     ]
                                     delegate: Rectangle {
                                         required property var modelData
@@ -1667,12 +1699,14 @@ PlasmoidItem {
                                             id: apLbl
                                             anchors.centerIn: parent
                                             text: modelData.label
-                                            font.pixelSize: 9
+                                            font.pixelSize: modelData.sec === 0 ? 11 : 9
                                             font.bold: active
                                             color: active ? root.colTextPrimary : root.colTextMuted
                                         }
                                         MouseArea {
+                                            id: apMa
                                             anchors.fill: parent
+                                            hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 root.alarmAutoPauseSec = modelData.sec
@@ -1681,6 +1715,8 @@ PlasmoidItem {
                                                 })
                                             }
                                         }
+                                        QQC2.ToolTip.visible: apMa.containsMouse
+                                        QQC2.ToolTip.text: root.lang === "en" ? modelData.tipEn : modelData.tipEs
                                     }
                                 }
                             }
@@ -1741,57 +1777,109 @@ PlasmoidItem {
                         Rectangle {
                             visible: root.volumeExpanded
                             Layout.fillWidth: true
-                            height: 28
+                            implicitHeight: volDrawerCol.implicitHeight + 10
                             radius: 6
                             color: root.colCanvas
                             border.width: 1
                             border.color: root.colHairline
 
-                            RowLayout {
+                            ColumnLayout {
+                                id: volDrawerCol
                                 anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                spacing: 6
+                                anchors.margins: 5
+                                spacing: 5
 
-                                QQC2.Label {
-                                    text: (root.soundEnabled && root.alarmVolume > 0)
-                                        ? root.tr("Silenciar", "Mute")
-                                        : root.tr("Activar", "Unmute")
-                                    font.pixelSize: 9
-                                    color: root.colTextSecondary
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            root.apiRequest("POST", "/settings", { sound_enabled: !root.soundEnabled }, function() {
-                                                root.fetchState()
-                                            })
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    QQC2.Label {
+                                        text: (root.soundEnabled && root.alarmVolume > 0)
+                                            ? root.tr("Silenciar", "Mute")
+                                            : root.tr("Activar", "Unmute")
+                                        font.pixelSize: 9
+                                        color: root.colTextSecondary
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                root.apiRequest("POST", "/settings", { sound_enabled: !root.soundEnabled }, function() {
+                                                    root.fetchState()
+                                                })
+                                            }
                                         }
                                     }
-                                }
 
-                                QQC2.Slider {
-                                    id: volumeSlider
-                                    Layout.fillWidth: true
-                                    from: 0.0
-                                    to: 1.0
-                                    stepSize: 0.05
-                                    value: root.alarmVolume
-                                    onMoved: {
-                                        root.alarmVolume = value
-                                        root.apiRequest("POST", "/settings", {
-                                            alarm_volume: Number(value.toFixed(2)),
-                                            sound_enabled: value > 0
-                                        }, null)
+                                    QQC2.Slider {
+                                        id: volumeSlider
+                                        Layout.fillWidth: true
+                                        from: 0.0
+                                        to: 1.0
+                                        stepSize: 0.05
+                                        value: root.alarmVolume
+                                        onMoved: {
+                                            root.alarmVolume = value
+                                            root.apiRequest("POST", "/settings", {
+                                                alarm_volume: Number(value.toFixed(2)),
+                                                sound_enabled: value > 0
+                                            }, null)
+                                        }
+                                    }
+
+                                    QQC2.Label {
+                                        text: Math.round(volumeSlider.value * 100) + "%"
+                                        font.pixelSize: 9
+                                        font.family: "monospace"
+                                        color: root.colTextPrimary
+                                        Layout.preferredWidth: 28
                                     }
                                 }
 
-                                QQC2.Label {
-                                    text: Math.round(volumeSlider.value * 100) + "%"
-                                    font.pixelSize: 9
-                                    font.family: "monospace"
-                                    color: root.colTextPrimary
-                                    Layout.preferredWidth: 28
+                                // XDG system sound theme selector (Ocean / Freedesktop)
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    QQC2.Label {
+                                        text: root.tr("Tono:", "Tone:")
+                                        font.pixelSize: 9
+                                        color: root.colTextMuted
+                                    }
+                                    Repeater {
+                                        model: [
+                                            { id: "bell", label: "Bell" },
+                                            { id: "complete", label: "Success" },
+                                            { id: "message", label: "Ping" },
+                                            { id: "warning", label: "Warn" }
+                                        ]
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            readonly property bool active: root.alarmSound === modelData.id
+                                            height: 18
+                                            implicitWidth: sndLbl.implicitWidth + 10
+                                            radius: 4
+                                            color: active ? root.colPillActive : root.colSurfaceAlt
+
+                                            QQC2.Label {
+                                                id: sndLbl
+                                                anchors.centerIn: parent
+                                                text: modelData.label
+                                                font.pixelSize: 9
+                                                font.bold: active
+                                                color: active ? root.colPillActiveText : root.colTextSecondary
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.alarmSound = modelData.id
+                                                    root.apiRequest("POST", "/settings", { alarm_sound: modelData.id }, function() {
+                                                        root.fetchState()
+                                                    })
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
                                 }
                             }
                         }

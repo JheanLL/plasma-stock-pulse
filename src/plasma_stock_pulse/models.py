@@ -146,6 +146,7 @@ class AppConfig:
     target_alerts: list[TargetAlert] = field(default_factory=list)
     spike: SpikeConfig = field(default_factory=SpikeConfig)
     sound_enabled: bool = True
+    alarm_sound: str = "bell"
     alarm_volume: float = 0.7
     alarm_auto_pause_sec: int = 3
     desktop_notifications: bool = True
@@ -165,6 +166,7 @@ class AppConfig:
             "target_alerts": [a.to_dict() for a in self.target_alerts],
             "spike": self.spike.to_dict(),
             "sound_enabled": self.sound_enabled,
+            "alarm_sound": self.alarm_sound,
             "alarm_volume": self.alarm_volume,
             "alarm_auto_pause_sec": self.alarm_auto_pause_sec,
             "desktop_notifications": self.desktop_notifications,
@@ -232,6 +234,7 @@ class AppConfig:
             target_alerts=alerts,
             spike=SpikeConfig.from_dict(data.get("spike", {})),
             sound_enabled=bool(data.get("sound_enabled", True)),
+            alarm_sound=str(data.get("alarm_sound") or "bell").strip(),
             alarm_volume=alarm_volume,
             alarm_auto_pause_sec=alarm_auto_pause_sec,
             desktop_notifications=bool(data.get("desktop_notifications", True)),

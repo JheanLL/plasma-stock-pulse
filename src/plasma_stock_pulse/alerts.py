@@ -19,19 +19,51 @@ from .news import IMPACT_RANK
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SOUND_CANDIDATES = (
-    "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga",
+XDG_SOUND_PRESETS: dict[str, tuple[str, ...]] = {
+    "bell": (
+        "/usr/share/sounds/ocean/stereo/bell.oga",
+        "/usr/share/sounds/freedesktop/stereo/bell.oga",
+    ),
+    "complete": (
+        "/usr/share/sounds/ocean/stereo/outcome-success.oga",
+        "/usr/share/sounds/freedesktop/stereo/complete.oga",
+    ),
+    "message": (
+        "/usr/share/sounds/ocean/stereo/message-new-instant.oga",
+        "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga",
+    ),
+    "warning": (
+        "/usr/share/sounds/ocean/stereo/dialog-warning.oga",
+        "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga",
+    ),
+}
+
+FALLBACK_SOUND_CANDIDATES = (
+    "/usr/share/sounds/ocean/stereo/bell.oga",
     "/usr/share/sounds/freedesktop/stereo/bell.oga",
-    "/usr/share/sounds/ocean/stereo/alarm-clock-elapsed.oga",
+    "/usr/share/sounds/ocean/stereo/outcome-success.oga",
+    "/usr/share/sounds/freedesktop/stereo/complete.oga",
+    "/usr/share/sounds/ocean/stereo/message-new-instant.oga",
     "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga",
 )
 
 
-def resolve_alert_sound() -> Optional[str]:
+def resolve_alert_sound(sound_pref: str = "bell") -> Optional[str]:
+    """Resolve an XDG sound preset name or custom local audio path with graceful fallbacks."""
     override = os.environ.get("PLASMA_STOCK_PULSE_SOUND", "").strip()
     if override and Path(override).expanduser().is_file():
         return str(Path(override).expanduser())
-    for candidate in DEFAULT_SOUND_CANDIDATES:
+
+    pref = (sound_pref or "bell").strip()
+    if pref:
+        custom_path = Path(pref).expanduser()
+        if custom_path.is_file():
+            return str(custom_path)
+        for candidate in XDG_SOUND_PRESETS.get(pref.lower(), ()):
+            if Path(candidate).is_file():
+                return candidate
+
+    for candidate in FALLBACK_SOUND_CANDIDATES:
         if Path(candidate).is_file():
             return candidate
     return None
@@ -66,8 +98,9 @@ class DesktopNotifier:
                 except Exception:
                     pass
 
-    async def _play_sound(self, volume: float, duration_sec: int) -> None:
-        if not self.sound_file:
+    async def _play_sound(self, volume: float, duration_sec: int, sound_pref: str = "bell") -> None:
+        sound_path = resolve_alert_sound(sound_pref) or self.sound_file
+        if not sound_path:
             return
         vol = max(0.0, min(1.0, float(volume)))
         if vol <= 0.0:
@@ -79,10 +112,10 @@ class DesktopNotifier:
         env["LC_NUMERIC"] = "C"
 
         if self.pw_play_bin:
-            cmd = [self.pw_play_bin, "--volume", f"{vol:.2f}", self.sound_file]
+            cmd = [self.pw_play_bin, "--volume", f"{vol:.2f}", sound_path]
         elif self.paplay_bin:
             pa_vol = int(round(vol * 65536))
-            cmd = [self.paplay_bin, f"--volume={pa_vol}", self.sound_file]
+            cmd = [self.paplay_bin, f"--volume={pa_vol}", sound_path]
         else:
             return
 
@@ -126,6 +159,7 @@ class DesktopNotifier:
         desktop_enabled: bool = True,
         volume: float = 0.7,
         duration_sec: int = 3,
+        sound_pref: str = "bell",
     ) -> None:
         if desktop_enabled and self.notify_bin:
             icon = "dialog-warning" if urgency == "critical" else "office-chart-line"
@@ -143,7 +177,7 @@ class DesktopNotifier:
             asyncio.create_task(self._run_notify_cmd(cmd))
 
         if play_sound:
-            await self._play_sound(volume=volume, duration_sec=duration_sec)
+            await self._play_sound(volume=volume, duration_sec=duration_sec, sound_pref=sound_pref)
 
     @staticmethod
     async def _run_notify_cmd(cmd: list[str]) -> None:
@@ -380,6 +414,7 @@ class AlertEngine:
                 desktop_enabled=cfg.desktop_notifications,
                 volume=cfg.alarm_volume,
                 duration_sec=cfg.alarm_auto_pause_sec,
+                sound_pref=cfg.alarm_sound,
             )
             if cfg.alarm_auto_pause_sec > 0:
                 self._schedule_auto_pause(ev.id, cfg.alarm_auto_pause_sec)
