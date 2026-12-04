@@ -1,4 +1,4 @@
-name: Tests
+name: CI (Multi-Distro Linux)
 
 on:
   push:
@@ -7,16 +7,46 @@ on:
     branches: [main]
 
 jobs:
-  unit-tests:
+  ubuntu-tests:
+    name: Ubuntu (Python 3.11 & 3.12)
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Install runtime dependency
-        run: pip install "aiohttp>=3.9"
+          python-version: ${{ matrix.python-version }}
+      - name: Install runtime dependency & wheel build check
+        run: |
+          pip install "aiohttp>=3.9" build
+          python -m build --wheel
       - name: Syntax check & unit tests
         run: |
           python3 -m py_compile src/plasma_stock_pulse/*.py tests/*.py
+          PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+  arch-linux-check:
+    name: Arch Linux (pacman python-aiohttp)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system python-aiohttp & run test suite
+        run: |
+          pacman -Sy --noconfirm python python-aiohttp
+          PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+  fedora-check:
+    name: Fedora (dnf python3-aiohttp)
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system python3-aiohttp & run test suite
+        run: |
+          dnf install -y python3 python3-aiohttp
           PYTHONPATH=src python3 -m unittest discover -s tests -v

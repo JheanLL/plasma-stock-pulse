@@ -55,12 +55,12 @@ TIER1_PUBLISHERS_RE = re.compile(
     r"\b(reuters|bloomberg|wall street journal|wsj|financial times|cnbc|"
     r"barron'?s|marketwatch|associated press|ap news|dow jones|mt newswires|"
     r"investor'?s business daily|ibd|economist|bbc|cbs news|abc news|nbc news|"
-    r"forbes|sec|pr newswire|business wire|globe ?newswire|nasdaq)\b",
+    r"forbes|sec|pr newswire|business wire|globe ?newswire)\b",
     re.I,
 )
 
 TIER2_PUBLISHERS_RE = re.compile(
-    r"\b(yahoo finance|techcrunch|the verge|business insider|seeking alpha|"
+    r"\b(yahoo finance|nasdaq|techcrunch|the verge|business insider|seeking alpha|"
     r"investing\.com|benzinga|tipranks|quartz|fortune|axios|thestreet|zacks|"
     r"morningstar|kiplinger|investopedia)\b",
     re.I,
@@ -74,8 +74,10 @@ LOW_SIGNAL_PUBLISHERS_RE = re.compile(
 
 CLICKBAIT_RE = re.compile(
     r"\b(top\s+\d+\s+|best\s+\d+\s+|\d+\s+stocks?\s+to\s+(buy|watch|hold|avoid|sell)|"
-    r"if you (had )?invested|here'?s (why|what|how)|should you buy|millionaire|"
-    r"better buy:|prediction:|retirement|can\s+\w+\s+make you rich)\b",
+    r"if you (had )?invested|here'?s (why|what|how)|should you buy|still a buy\??|"
+    r"is\s+.{2,30}\s+a\s+buy\b|worth this much|millionaire|better buy:|"
+    r"prediction:|retirement|can\s+\w+\s+make you rich|which recent laggard|"
+    r"my honest take)\b",
     re.I,
 )
 
@@ -217,39 +219,50 @@ def score_and_classify_items(items: list[NewsItem], now_ts: Optional[float] = No
     for item in deduped:
         tier = publisher_tier(item.source, item.title)
         item.source_tier = tier
-        is_clickbait = bool(CLICKBAIT_RE.search(item.title))
+        # Detect syndicated opinion/clickbait (including Motley Fool "Key Points" syndicated on Nasdaq)
+        is_syndicated_opinion = (
+            item.source.lower() == "nasdaq"
+            and item.summary.startswith("Key Points")
+            and ("?" in item.title or bool(CLICKBAIT_RE.search(item.title)))
+        )
+        is_clickbait = bool(CLICKBAIT_RE.search(item.title)) or is_syndicated_opinion
 
-        score = {1: 48, 2: 28, 3: 8}[tier]
+        score = {1: 42, 2: 26, 3: 6}[tier]
 
         if item.corroborated_by >= 3:
-            score += 26
+            score += 24
         elif item.corroborated_by == 2:
-            score += 18
+            score += 16
 
         if item.thumbnail_url:
-            score += 6
+            score += 4
         if item.summary:
-            score += 4
+            score += 2
 
+        # Strong recency decay so fresh breaking news always leads over 12h+ old articles
         age = max(0.0, now - item.published_ts)
-        if age <= 3600:
-            score += 22
+        if age <= 1800:
+            score += 36
+        elif age <= 3600:
+            score += 30
         elif age <= 3 * 3600:
-            score += 16
-        elif age <= 8 * 3600:
-            score += 10
-        elif age <= 24 * 3600:
-            score += 4
+            score += 22
+        elif age <= 6 * 3600:
+            score += 14
+        elif age <= 12 * 3600:
+            score += 6
+        elif age > 24 * 3600:
+            score -= 14
 
         if is_clickbait:
-            score = max(0, score - 34)
+            score = max(0, score - 42)
 
         item.score = max(0, min(100, score))
 
         if not is_clickbait and (
-            (tier == 1 and age <= 8 * 3600)
-            or (item.corroborated_by >= 2 and tier <= 2)
-            or item.score >= 66
+            (tier == 1 and age <= 6 * 3600)
+            or (item.corroborated_by >= 2 and tier <= 2 and age <= 12 * 3600)
+            or item.score >= 62
         ):
             item.impact = "HIGH"
         elif not is_clickbait and item.score >= 38:
@@ -376,7 +389,7 @@ def parse_rss_xml(
         return items
 
     for node in root.findall(".//item"):
-        raw_title = (node.findtext("title") or "").strip()
+        raw_title = html.unescape((node.findtext("title") or "").strip())
         link = (node.findtext("link") or "").strip()
         if not raw_title or not link:
             continue
