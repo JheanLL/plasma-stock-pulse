@@ -15,7 +15,7 @@
         "Id": "org.jheanll.stockpulse",
         "License": "MIT",
         "Name": "Stock Pulse",
-        "Version": "0.1.0",
+        "Version": "0.1.1",
         "Website": "https://github.com/JheanLL/plasma-stock-pulse"
     },
     "X-Plasma-API-Minimum-Version": "6.0"

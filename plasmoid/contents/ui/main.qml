@@ -82,6 +82,9 @@ PlasmoidItem {
     readonly property int adaptivePopupWidth: Math.min(840, Math.max(680, Math.round((Screen.width > 0 ? Screen.width : 1920) * 0.45)))
 
     property bool daemonOnline: false
+    property bool autoStartAttempted: false
+    property double lastAutoStartMs: 0
+    property var execDataSource: null
     property string primarySymbol: "NVDA"
     property string marketSession: "CLOSED"
     property string providerMode: "yahoo-free"
@@ -362,10 +365,34 @@ PlasmoidItem {
         })
     }
 
+    function tryAutoStartDaemon() {
+        var nowMs = Date.now()
+        if (nowMs - root.lastAutoStartMs < 15000) return
+        root.lastAutoStartMs = nowMs
+        root.autoStartAttempted = true
+        try {
+            if (!root.execDataSource) {
+                root.execDataSource = Qt.createQmlObject(
+                    'import org.kde.plasma.plasma5support as P5; '
+                    + 'P5.DataSource { engine: "executable"; '
+                    + 'onNewData: function(src) { disconnectSource(src) } }',
+                    root,
+                    "autoStartDaemon"
+                )
+            }
+            if (root.execDataSource) {
+                root.execDataSource.connectSource("systemctl --user start plasma-stock-pulse.service")
+            }
+        } catch (e) {
+            // Optional helper unavailable; user can start daemon manually
+        }
+    }
+
     function fetchState() {
         apiRequest("GET", "/state", null, function(ok, data) {
             if (!ok) {
                 root.daemonOnline = false
+                root.tryAutoStartDaemon()
                 return
             }
             var prevPrimary = root.primarySymbol
@@ -473,16 +500,16 @@ PlasmoidItem {
             spacing: 5
 
             Repeater {
-                model: root.daemonOnline ? root.pinnedSymbols : [root.primarySymbol]
+                model: root.daemonOnline ? root.pinnedSymbols : ["PULSE"]
 
                 delegate: Rectangle {
                     id: tickerPill
                     required property string modelData
 
-                    readonly property var symQuote: root.quotesMap[modelData] || null
-                    readonly property var symAlarm: root.activeAlertsBySymbol[modelData] || null
+                    readonly property var symQuote: root.daemonOnline ? (root.quotesMap[modelData] || null) : null
+                    readonly property var symAlarm: root.daemonOnline ? (root.activeAlertsBySymbol[modelData] || null) : null
                     readonly property bool isRinging: symAlarm !== null
-                    readonly property int unreadCnt: Number(root.unreadNewsMap[modelData] || 0)
+                    readonly property int unreadCnt: root.daemonOnline ? Number(root.unreadNewsMap[modelData] || 0) : 0
                     readonly property bool isUp: symQuote ? (symQuote.change_pct >= 0) : true
 
                     width: pillRow.implicitWidth + 14
@@ -582,7 +609,9 @@ PlasmoidItem {
 
                         QQC2.Label {
                             text: {
-                                if (!root.daemonOnline) return "OFF"
+                                if (!root.daemonOnline) {
+                                    return (Date.now() - root.lastAutoStartMs < 6000) ? "..." : "OFF"
+                                }
                                 if (!tickerPill.symQuote) return "..."
                                 return "$" + Number(tickerPill.symQuote.price).toFixed(2)
                             }

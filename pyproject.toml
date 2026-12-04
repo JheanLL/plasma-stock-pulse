@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plasma-stock-pulse"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lightweight real-time stock ticker, target-price alert engine, and breaking news monitor for KDE Plasma 6"
 readme = "README.md"
 license = "MIT"
