@@ -100,7 +100,7 @@ PlasmoidItem {
     property var generalNewsList: []
 
     property bool soundEnabled: true
-    property string alarmSound: "bell"
+    property string alarmSound: "pulse"
     property double alarmVolume: 0.7
     property int alarmAutoPauseSec: 3
     property bool newsAlertsEnabled: true
@@ -1846,10 +1846,10 @@ PlasmoidItem {
                                     }
                                     Repeater {
                                         model: [
-                                            { id: "bell", label: "Bell" },
-                                            { id: "complete", label: "Success" },
-                                            { id: "message", label: "Ping" },
-                                            { id: "warning", label: "Warn" }
+                                            { id: "pulse", label: "Pulse" },
+                                            { id: "chime", label: "Chime" },
+                                            { id: "beacon", label: "Beacon" },
+                                            { id: "classic", label: "Classic" }
                                         ]
                                         delegate: Rectangle {
                                             required property var modelData

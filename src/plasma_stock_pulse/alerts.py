@@ -16,57 +16,26 @@ from typing import Optional
 from .config_store import ConfigStore
 from .models import ActiveAlertEvent, NewsItem, Quote
 from .news import IMPACT_RANK
+from .tones import TONE_PRESETS, ensure_tone_wav
 
 logger = logging.getLogger(__name__)
 
-XDG_SOUND_PRESETS: dict[str, tuple[str, ...]] = {
-    "bell": (
-        "/usr/share/sounds/ocean/stereo/bell.oga",
-        "/usr/share/sounds/freedesktop/stereo/bell.oga",
-    ),
-    "complete": (
-        "/usr/share/sounds/ocean/stereo/outcome-success.oga",
-        "/usr/share/sounds/freedesktop/stereo/complete.oga",
-    ),
-    "message": (
-        "/usr/share/sounds/ocean/stereo/message-new-instant.oga",
-        "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga",
-    ),
-    "warning": (
-        "/usr/share/sounds/ocean/stereo/dialog-warning.oga",
-        "/usr/share/sounds/freedesktop/stereo/dialog-warning.oga",
-    ),
-}
 
-FALLBACK_SOUND_CANDIDATES = (
-    "/usr/share/sounds/ocean/stereo/bell.oga",
-    "/usr/share/sounds/freedesktop/stereo/bell.oga",
-    "/usr/share/sounds/ocean/stereo/outcome-success.oga",
-    "/usr/share/sounds/freedesktop/stereo/complete.oga",
-    "/usr/share/sounds/ocean/stereo/message-new-instant.oga",
-    "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga",
-)
-
-
-def resolve_alert_sound(sound_pref: str = "bell") -> Optional[str]:
-    """Resolve an XDG sound preset name or custom local audio path with graceful fallbacks."""
+def resolve_alert_sound(sound_pref: str = "pulse") -> Optional[str]:
+    """Resolve a built-in synthesized MIT tone preset or custom local audio file path."""
     override = os.environ.get("PLASMA_STOCK_PULSE_SOUND", "").strip()
     if override and Path(override).expanduser().is_file():
         return str(Path(override).expanduser())
 
-    pref = (sound_pref or "bell").strip()
+    pref = (sound_pref or "pulse").strip()
     if pref:
         custom_path = Path(pref).expanduser()
         if custom_path.is_file():
             return str(custom_path)
-        for candidate in XDG_SOUND_PRESETS.get(pref.lower(), ()):
-            if Path(candidate).is_file():
-                return candidate
+        if pref.lower() in TONE_PRESETS:
+            return str(ensure_tone_wav(pref.lower()))
 
-    for candidate in FALLBACK_SOUND_CANDIDATES:
-        if Path(candidate).is_file():
-            return candidate
-    return None
+    return str(ensure_tone_wav("pulse"))
 
 
 class DesktopNotifier:
@@ -98,7 +67,7 @@ class DesktopNotifier:
                 except Exception:
                     pass
 
-    async def _play_sound(self, volume: float, duration_sec: int, sound_pref: str = "bell") -> None:
+    async def _play_sound(self, volume: float, duration_sec: int, sound_pref: str = "pulse") -> None:
         sound_path = resolve_alert_sound(sound_pref) or self.sound_file
         if not sound_path:
             return
@@ -119,36 +88,52 @@ class DesktopNotifier:
         else:
             return
 
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-                env=env,
-            )
-            self._active_audio_proc = proc
+        async def _loop_playback() -> None:
+            deadline = (time.monotonic() + float(duration_sec)) if duration_sec > 0 else None
+            try:
+                while True:
+                    remaining = (deadline - time.monotonic()) if deadline is not None else None
+                    if remaining is not None and remaining <= 0.05:
+                        break
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        env=env,
+                    )
+                    self._active_audio_proc = proc
+                    try:
+                        if remaining is not None:
+                            await asyncio.wait_for(proc.wait(), timeout=remaining)
+                        else:
+                            await proc.wait()
+                    except asyncio.TimeoutError:
+                        if proc.returncode is None:
+                            try:
+                                proc.terminate()
+                                await asyncio.wait_for(proc.wait(), timeout=0.5)
+                            except Exception:
+                                try:
+                                    proc.kill()
+                                except Exception:
+                                    pass
+                        break
+                    finally:
+                        if self._active_audio_proc is proc:
+                            self._active_audio_proc = None
+            except asyncio.CancelledError:
+                proc = self._active_audio_proc
+                self._active_audio_proc = None
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+                raise
+            except Exception as exc:
+                logger.debug("Audio loop playback failed: %s", exc)
 
-            async def _auto_stop() -> None:
-                try:
-                    if duration_sec > 0:
-                        await asyncio.wait_for(proc.wait(), timeout=float(duration_sec))
-                    else:
-                        await proc.wait()
-                except asyncio.TimeoutError:
-                    if proc.returncode is None:
-                        try:
-                            proc.terminate()
-                        except Exception:
-                            pass
-                except asyncio.CancelledError:
-                    raise
-                finally:
-                    if self._active_audio_proc is proc:
-                        self._active_audio_proc = None
-
-            self._audio_stop_task = asyncio.create_task(_auto_stop())
-        except Exception as exc:
-            logger.debug("Audio playback failed (%s): %s", cmd[0], exc)
+        self._audio_stop_task = asyncio.create_task(_loop_playback())
 
     async def notify(
         self,
