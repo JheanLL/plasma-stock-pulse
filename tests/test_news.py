@@ -2,8 +2,10 @@ import unittest
 
 from plasma_stock_pulse.models import NewsItem
 from plasma_stock_pulse.news import (
+    extract_company_terms,
     match_symbol_in_title,
     merge_news_batches,
+    normalize_feed_symbol,
     normalize_title_key,
     parse_rss_xml,
     parse_yahoo_search_news,
@@ -139,6 +141,29 @@ class TestNews(unittest.TestCase):
         featured = select_important_news(merged)
         self.assertEqual(len(featured), 1)
         self.assertEqual(featured[0].source, "Reuters")
+
+    def test_universal_symbol_normalization_and_matching(self) -> None:
+        self.assertEqual(normalize_feed_symbol("BRK-B"), "BRK.B")
+        self.assertEqual(normalize_feed_symbol("BF-B"), "BF.B")
+        self.assertEqual(normalize_feed_symbol("SAP.DE"), "SAP")
+        self.assertEqual(normalize_feed_symbol("SHOP.TO"), "SHOP")
+        self.assertEqual(normalize_feed_symbol("BTC-USD"), "BTC-USD")
+        self.assertEqual(normalize_feed_symbol("^GSPC"), "GSPC")
+        self.assertEqual(normalize_feed_symbol("AAPL"), "AAPL")
+
+        brk_terms = extract_company_terms("BRK-B", "Berkshire Hathaway Inc. New")
+        self.assertIn("brk.b", brk_terms)
+        self.assertIn("brk/b", brk_terms)
+        self.assertIn("berkshire", brk_terms)
+        self.assertTrue(match_symbol_in_title("BRK.B rallies on earnings beat", "BRK-B")[0])
+        self.assertTrue(match_symbol_in_title("Berkshire Hathaway lifts cash pile", "BRK-B", "Berkshire Hathaway Inc.")[0])
+
+        btc_terms = extract_company_terms("BTC-USD", "Bitcoin USD")
+        self.assertIn("btc", btc_terms)
+        self.assertIn("bitcoin", btc_terms)
+
+        sap_terms = extract_company_terms("SAP.DE", "SAP SE")
+        self.assertIn("sap", sap_terms)
 
 
 if __name__ == "__main__":

@@ -129,20 +129,70 @@ def title_tokens(title: str) -> set[str]:
     }
 
 
+SHARE_CLASS_HYPHEN_RE = re.compile(r"^[A-Z0-9]{1,5}-[A-Z]$")
+SHARE_CLASS_DOT_RE = re.compile(r"^[A-Z0-9]{1,5}\.[A-Z]$")
+INTL_EXCHANGE_RE = re.compile(r"^([A-Z0-9]{1,6})\.([A-Z]{2,3}|T|L|V)$")
+CRYPTO_PAIR_RE = re.compile(r"^([A-Z]{2,6})-(USD|EUR|GBP|USDT|USDC)$")
+
+
+def normalize_feed_symbol(symbol: str) -> str:
+    """Normalize Yahoo-style tickers to Seeking Alpha / Nasdaq RSS symbol format.
+
+    - US share classes: BRK-B -> BRK.B, BF-B -> BF.B
+    - International exchange suffixes: SAP.DE -> SAP, SHOP.TO -> SHOP
+    - Indices: ^GSPC -> GSPC
+    - Crypto pairs (BTC-USD) and regular tickers (AAPL, SPY): unchanged
+    """
+    clean = symbol.upper().strip()
+    if clean.startswith("^"):
+        return clean[1:]
+    if SHARE_CLASS_HYPHEN_RE.match(clean):
+        return clean.replace("-", ".")
+    intl = INTL_EXCHANGE_RE.match(clean)
+    if intl and not SHARE_CLASS_DOT_RE.match(clean):
+        return intl.group(1)
+    return clean
+
+
 def extract_company_terms(symbol: str, company_name: str = "") -> list[str]:
-    """Derive match terms dynamically from symbol + company short_name (zero hardcoded ticker rules)."""
+    """Derive match terms dynamically from symbol variants + company short_name (zero hardcoded ticker rules)."""
     clean_sym = symbol.upper().strip()
-    terms: list[str] = [clean_sym.lower()]
+    terms: list[str] = []
+
+    def _add(term: str) -> None:
+        t = term.strip().lower()
+        if t and t not in terms:
+            terms.append(t)
+
+    _add(clean_sym)
+
+    # Share class variants: BRK-B <-> BRK.B <-> BRK/B
+    if SHARE_CLASS_HYPHEN_RE.match(clean_sym):
+        _add(clean_sym.replace("-", "."))
+        _add(clean_sym.replace("-", "/"))
+    elif SHARE_CLASS_DOT_RE.match(clean_sym):
+        _add(clean_sym.replace(".", "-"))
+        _add(clean_sym.replace(".", "/"))
+
+    # Crypto pair base: BTC-USD -> btc
+    crypto = CRYPTO_PAIR_RE.match(clean_sym)
+    if crypto and len(crypto.group(1)) >= 3:
+        _add(crypto.group(1))
+
+    # International exchange base: SAP.DE -> sap
+    intl = INTL_EXCHANGE_RE.match(clean_sym)
+    if intl and not SHARE_CLASS_DOT_RE.match(clean_sym):
+        base = intl.group(1)
+        if len(base) >= 3 and base.isalpha():
+            _add(base)
+
     if company_name:
         tokens = re.findall(r"[A-Za-z0-9]+", company_name.lower())
         meaningful = [t for t in tokens if len(t) >= 3 and t not in COMPANY_STOPWORDS]
         if meaningful:
-            if meaningful[0] not in terms:
-                terms.append(meaningful[0])
+            _add(meaningful[0])
             if len(meaningful) >= 2:
-                pair = f"{meaningful[0]} {meaningful[1]}"
-                if pair not in terms:
-                    terms.append(pair)
+                _add(f"{meaningful[0]} {meaningful[1]}")
     return terms
 
 
@@ -522,10 +572,11 @@ async def fetch_symbol_news(
     global _yahoo_news_cooldown_until
 
     clean = symbol.upper().strip()
+    feed_sym = normalize_feed_symbol(clean)
     timeout = aiohttp.ClientTimeout(total=timeout_sec)
 
-    nasdaq_url = f"https://www.nasdaq.com/feed/rssoutbound?symbol={clean}"
-    sa_url = f"https://seekingalpha.com/api/sa/combined/{clean}.xml"
+    nasdaq_url = f"https://www.nasdaq.com/feed/rssoutbound?symbol={feed_sym}"
+    sa_url = f"https://seekingalpha.com/api/sa/combined/{feed_sym}.xml"
     yf_rss_url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={clean}&region=US&lang=en-US"
 
     async def _fetch_yahoo_bonus() -> list[NewsItem]:

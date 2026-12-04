@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gc
 import logging
 import os
 import signal
@@ -12,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from aiohttp import ClientSession, web
+from aiohttp import ClientSession, TCPConnector, web
 
 from . import __version__
 from .alerts import AlertEngine, DesktopNotifier
@@ -186,7 +187,20 @@ class StockPulseDaemon:
                     events = self.alerts.evaluate_breaking_news(fresh)
                     if events:
                         await self.alerts.dispatch_notifications(events)
+            # Keep seen-ID set bounded across long-running sessions
+            if len(seen) > 200:
+                keep = {it.id for it in items}
+                seen.clear()
+                seen.update(keep)
+        # Prune removed symbols from in-memory maps
+        active_set = set(symbols)
+        for stale in list(self.news.keys()):
+            if stale not in active_set:
+                self.news.pop(stale, None)
+                self._seen_news_ids.pop(stale, None)
+                self._news_hydrated.discard(stale)
         self.last_news_update_ts = int(time.time())
+        gc.collect()
 
     async def _quote_loop(self) -> None:
         while True:
@@ -545,7 +559,12 @@ class StockPulseDaemon:
         return app
 
     async def _on_startup(self, _app: web.Application) -> None:
-        self._http = ClientSession()
+        connector = TCPConnector(
+            limit=12,
+            limit_per_host=4,
+            ttl_dns_cache=300,
+        )
+        self._http = ClientSession(connector=connector)
         if self.enable_background_loops:
             self._tasks.append(asyncio.create_task(self._quote_loop(), name="quote-loop"))
             self._tasks.append(asyncio.create_task(self._news_loop(), name="news-loop"))

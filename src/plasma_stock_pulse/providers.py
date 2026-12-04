@@ -127,7 +127,14 @@ async def fetch_yahoo_chart_series(
                 payload = await resp.json(content_type=None)
                 parsed = parse_yahoo_history_payload(clean, rk, payload)
                 if parsed is not None:
-                    _chart_cache[cache_key] = (time.time() + ttl_sec, parsed)
+                    now_ts = time.time()
+                    # Prune expired entries and cap cache size to keep RAM footprint bounded
+                    for k in [k for k, (exp, _) in _chart_cache.items() if exp <= now_ts]:
+                        _chart_cache.pop(k, None)
+                    if len(_chart_cache) >= 32:
+                        oldest_key = min(_chart_cache.items(), key=lambda item: item[1][0])[0]
+                        _chart_cache.pop(oldest_key, None)
+                    _chart_cache[cache_key] = (now_ts + ttl_sec, parsed)
                     return parsed
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             continue
