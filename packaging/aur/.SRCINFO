@@ -1,6 +1,6 @@
 pkgbase = plasma-stock-pulse
 	pkgdesc = Real-time stock ticker, price alarms and news widget for KDE Plasma 6
-	pkgver = 0.1.0
+	pkgver = 0.1.1
 	pkgrel = 1
 	url = https://github.com/JheanLL/plasma-stock-pulse
 	install = plasma-stock-pulse.install
@@ -17,7 +17,7 @@ pkgbase = plasma-stock-pulse
 	optdepends = libnotify: native desktop notifications
 	optdepends = pipewire: alarm audio playback with volume control (pw-play)
 	optdepends = waybar: custom bar integration via stock-pulse-ctl waybar
-	source = plasma-stock-pulse-0.1.0.tar.gz::https://github.com/JheanLL/plasma-stock-pulse/archive/refs/tags/v0.1.0.tar.gz
-	sha256sums = 7f0e10409018568525beb28457c9bddacb603eef47ce96af6e2013c430ccfd87
+	source = plasma-stock-pulse-0.1.1.tar.gz::https://github.com/JheanLL/plasma-stock-pulse/archive/refs/tags/v0.1.1.tar.gz
+	sha256sums = 90524a5105afc670fc84c97f8af2db15562ae47e1300915acb560f9b438bce48
 
 pkgname = plasma-stock-pulse
