@@ -2,12 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum MarketSession {
     Pre,
     Regular,
     Post,
+    #[default]
     Closed,
 }
 
@@ -19,12 +20,6 @@ impl MarketSession {
             MarketSession::Post => "POST",
             MarketSession::Closed => "CLOSED",
         }
-    }
-}
-
-impl Default for MarketSession {
-    fn default() -> Self {
-        MarketSession::Closed
     }
 }
 
@@ -70,9 +65,10 @@ pub enum AlertKind {
     BreakingNews,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum NewsImpact {
+    #[default]
     Info,
     Medium,
     High,
@@ -97,23 +93,12 @@ impl NewsImpact {
     }
 }
 
-impl Default for NewsImpact {
-    fn default() -> Self {
-        NewsImpact::Info
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NewsScope {
+    #[default]
     Ticker,
     General,
-}
-
-impl Default for NewsScope {
-    fn default() -> Self {
-        NewsScope::Ticker
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

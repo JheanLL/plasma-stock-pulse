@@ -441,7 +441,7 @@ impl AppState {
             let mut dirty = false;
             let now = Utc::now().timestamp();
 
-            for (sym, maybe_q) in symbols.into_iter().zip(results.into_iter()) {
+            for (sym, maybe_q) in symbols.into_iter().zip(results) {
                 if let Some(mut q) = maybe_q {
                     any_ok = true;
                     // Preserve fresher WS tick price if it arrived within the last 15 seconds
@@ -521,7 +521,7 @@ impl AppState {
             let now = Utc::now().timestamp();
             let active_set: HashSet<String> = symbols.iter().cloned().collect();
 
-            for (sym, items) in symbols.into_iter().zip(sym_results.into_iter()) {
+            for (sym, items) in symbols.into_iter().zip(sym_results) {
                 let hydrated = guard.news_hydrated.contains(&sym);
                 if !hydrated {
                     let seen = guard.seen_news_ids.entry(sym.clone()).or_default();
