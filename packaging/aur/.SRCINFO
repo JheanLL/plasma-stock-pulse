@@ -1,5 +1,5 @@
 pkgbase = plasma-stock-pulse
-	pkgdesc = Lightweight real-time stock ticker, multi-range chart, price alarms & news widget for Linux / KDE Plasma 6
+	pkgdesc = Real-time stock ticker, price alarms and news widget for KDE Plasma 6
 	pkgver = 0.1.0
 	pkgrel = 1
 	url = https://github.com/JheanLL/plasma-stock-pulse
@@ -9,7 +9,7 @@ pkgbase = plasma-stock-pulse
 	makedepends = python-installer
 	makedepends = python-setuptools
 	makedepends = python-wheel
-	depends = python>=3.11
+	depends = python
 	depends = python-aiohttp
 	optdepends = plasma-desktop: KDE Plasma 6 panel widget (Plasmoid)
 	optdepends = sound-theme-freedesktop: standard XDG notification sounds
