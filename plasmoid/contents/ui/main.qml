@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 2026 JheanLL <jheanlozano01@gmail.com>
+ * SPDX-FileCopyrightText: 2026 JheanLL <jheanlozano01@gmail.com>
+ * SPDX-License-Identifier: MIT
  */
 
 import QtQuick

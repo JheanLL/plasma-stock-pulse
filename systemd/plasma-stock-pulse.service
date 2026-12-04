@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -m plasma_stock_pulse.daemon
+ExecStart=__PYTHON_BIN__ -m plasma_stock_pulse.daemon
 Environment=PYTHONPATH=__PROJECT_SRC__
 Restart=on-failure
 RestartSec=5

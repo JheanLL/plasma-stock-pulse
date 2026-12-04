@@ -13,6 +13,7 @@
         "EnabledByDefault": true,
         "Icon": "office-chart-line",
         "Id": "org.jheanll.stockpulse",
+        "License": "MIT",
         "Name": "Plasma Stock Pulse",
         "Version": "0.1.0",
         "Website": "https://github.com/JheanLL/plasma-stock-pulse"
