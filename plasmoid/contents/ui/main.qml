@@ -85,14 +85,14 @@ PlasmoidItem {
     property bool autoStartAttempted: false
     property double lastAutoStartMs: 0
     property var execDataSource: null
-    property string primarySymbol: "NVDA"
+    property string primarySymbol: ""
     property string marketSession: "CLOSED"
     property string providerMode: "yahoo-free"
     property string lastError: ""
     property var primaryQuote: null
     property var quotesMap: ({})
-    property var symbolsList: ["NVDA"]
-    property var pinnedSymbols: ["NVDA"]
+    property var symbolsList: []
+    property var pinnedSymbols: []
     property var targetAlerts: []
     property var activeAlerts: []
     property var activeAlertsBySymbol: ({})
@@ -126,9 +126,11 @@ PlasmoidItem {
     property string statusFeedback: ""
     property bool volumeExpanded: false
     property bool viewMenuOpen: false
+    property bool langMenuOpen: false
     property var searchResults: []
     property bool showSearchDropdown: false
 
+    readonly property bool hasTicker: Boolean(primarySymbol && primarySymbol.length > 0)
     readonly property bool hasRingingAlarm: Boolean(activeAlerts && activeAlerts.length > 0)
     readonly property int primaryUnreadNews: Number(unreadNewsMap[primarySymbol] || 0)
 
@@ -175,13 +177,13 @@ PlasmoidItem {
 
     function syncStableNews() {
         var raw = []
-        if (newsScopeTab === 0) {
+        if (!root.hasTicker || newsScopeTab === 2) {
+            raw = generalNewsList || []
+        } else if (newsScopeTab === 0) {
             var imp = importantNewsMap[primarySymbol] || []
             raw = imp.length > 0 ? imp : (tickerNewsMap[primarySymbol] || [])
-        } else if (newsScopeTab === 1) {
-            raw = tickerNewsMap[primarySymbol] || []
         } else {
-            raw = generalNewsList || []
+            raw = tickerNewsMap[primarySymbol] || []
         }
 
         var copy = raw.slice(0)
@@ -397,8 +399,8 @@ PlasmoidItem {
             }
             var prevPrimary = root.primarySymbol
             root.daemonOnline = true
-            root.primarySymbol = data.primary_symbol || "NVDA"
-            root.pinnedSymbols = data.pinned_symbols || [root.primarySymbol]
+            root.primarySymbol = data.primary_symbol || ""
+            root.pinnedSymbols = data.pinned_symbols || []
             root.marketSession = data.session || "CLOSED"
             root.providerMode = data.provider_mode || "yahoo-free"
             root.lastError = data.last_error || ""
@@ -413,11 +415,11 @@ PlasmoidItem {
             root.generalNewsList = data.general_news || []
 
             var cfg = data.config || ({})
-            root.symbolsList = cfg.symbols || ["NVDA"]
+            root.symbolsList = cfg.symbols || []
             root.targetAlerts = cfg.target_alerts || []
             root.soundEnabled = cfg.sound_enabled !== false
             if (cfg.alarm_sound !== undefined) {
-                root.alarmSound = String(cfg.alarm_sound || "bell")
+                root.alarmSound = String(cfg.alarm_sound || "alarm-clock-elapsed")
             }
             if (cfg.alarm_volume !== undefined) {
                 root.alarmVolume = Number(cfg.alarm_volume)
@@ -429,9 +431,15 @@ PlasmoidItem {
             root.spikeEnabled = cfg.spike ? Boolean(cfg.spike.enabled) : false
             root.spikeWindowPct = cfg.spike ? Number(cfg.spike.window_pct || 2.5) : 2.5
 
+            if (!root.primarySymbol) {
+                root.newsScopeTab = 2
+            } else if (!prevPrimary && root.primarySymbol) {
+                root.newsScopeTab = 0
+            }
+
             root.syncStableNews()
 
-            if (prevPrimary !== root.primarySymbol && root.chartRange !== "1D") {
+            if (prevPrimary !== root.primarySymbol && root.primarySymbol && root.chartRange !== "1D") {
                 root.loadChartRange(root.primarySymbol, root.chartRange)
             }
         })
@@ -500,16 +508,17 @@ PlasmoidItem {
             spacing: 5
 
             Repeater {
-                model: root.daemonOnline ? root.pinnedSymbols : ["PULSE"]
+                model: (root.daemonOnline && root.pinnedSymbols.length > 0) ? root.pinnedSymbols : ["PULSE"]
 
                 delegate: Rectangle {
                     id: tickerPill
                     required property string modelData
 
-                    readonly property var symQuote: root.daemonOnline ? (root.quotesMap[modelData] || null) : null
-                    readonly property var symAlarm: root.daemonOnline ? (root.activeAlertsBySymbol[modelData] || null) : null
+                    readonly property bool isPlaceholder: !root.daemonOnline || root.pinnedSymbols.length === 0
+                    readonly property var symQuote: !isPlaceholder ? (root.quotesMap[modelData] || null) : null
+                    readonly property var symAlarm: !isPlaceholder ? (root.activeAlertsBySymbol[modelData] || null) : null
                     readonly property bool isRinging: symAlarm !== null
-                    readonly property int unreadCnt: root.daemonOnline ? Number(root.unreadNewsMap[modelData] || 0) : 0
+                    readonly property int unreadCnt: !isPlaceholder ? Number(root.unreadNewsMap[modelData] || 0) : 0
                     readonly property bool isUp: symQuote ? (symQuote.change_pct >= 0) : true
 
                     width: pillRow.implicitWidth + 14
@@ -612,6 +621,7 @@ PlasmoidItem {
                                 if (!root.daemonOnline) {
                                     return (Date.now() - root.lastAutoStartMs < 6000) ? "..." : "OFF"
                                 }
+                                if (tickerPill.isPlaceholder) return root.tr("Mercado", "Market")
                                 if (!tickerPill.symQuote) return "..."
                                 return "$" + Number(tickerPill.symQuote.price).toFixed(2)
                             }
@@ -654,6 +664,10 @@ PlasmoidItem {
 
                         onPressed: wasExpanded = root.expanded
                         onClicked: {
+                            if (tickerPill.isPlaceholder) {
+                                root.expanded = !wasExpanded
+                                return
+                            }
                             var clickedSym = tickerPill.modelData
                             var switching = clickedSym !== root.primarySymbol
                             if (switching) {
@@ -692,23 +706,33 @@ PlasmoidItem {
         radius: 10
 
         property bool allowSaveSize: false
+        property int initialOpenWidth: 0
+        property int initialOpenHeight: 0
 
         Timer {
             id: enableSaveTimer
-            interval: 400
+            interval: 450
             repeat: false
-            onTriggered: fullRoot.allowSaveSize = true
+            onTriggered: {
+                fullRoot.initialOpenWidth = Math.round(fullRoot.width)
+                fullRoot.initialOpenHeight = Math.round(fullRoot.height)
+                fullRoot.allowSaveSize = true
+            }
         }
 
         Timer {
             id: saveSizeTimer
-            interval: 300
+            interval: 350
             repeat: false
             onTriggered: {
                 if (!root.expanded || !fullRoot.allowSaveSize) return
+                var maxH = Math.max(520, (Screen.height > 0 ? Screen.height : 1080) - 96)
                 var w = Math.round(fullRoot.width)
-                var h = Math.round(fullRoot.height)
-                if (w >= 560 && h >= 480) {
+                var h = Math.min(maxH, Math.round(fullRoot.height))
+                // Only persist when the user genuinely resized (>16px delta), avoiding Plasma frame-padding creep
+                if (w >= 560 && h >= 480 && (Math.abs(w - fullRoot.initialOpenWidth) > 16 || Math.abs(h - fullRoot.initialOpenHeight) > 16)) {
+                    fullRoot.initialOpenWidth = w
+                    fullRoot.initialOpenHeight = h
                     if (Plasmoid.configuration.popupWidth !== w) {
                         Plasmoid.configuration.popupWidth = w
                     }
@@ -728,6 +752,7 @@ PlasmoidItem {
                 } else {
                     fullRoot.allowSaveSize = false
                     root.viewMenuOpen = false
+                    root.langMenuOpen = false
                 }
             }
         }
@@ -863,7 +888,7 @@ PlasmoidItem {
                                     }
 
                                     Rectangle {
-                                        visible: root.symbolsList.length > 1
+                                        visible: root.symbolsList.length > 0
                                         width: 16
                                         height: 16
                                         radius: 4
@@ -951,6 +976,49 @@ PlasmoidItem {
                     }
                 }
 
+                // Language icon dropdown button right next to Add Ticker
+                Rectangle {
+                    id: langBtn
+                    height: 28
+                    implicitWidth: langBtnRow.implicitWidth + 12
+                    radius: 6
+                    color: root.langMenuOpen ? root.colHover : root.colSurface
+                    border.width: 1
+                    border.color: root.langMenuOpen ? root.colTextSecondary : root.colHairline
+
+                    RowLayout {
+                        id: langBtnRow
+                        anchors.centerIn: parent
+                        spacing: 4
+
+                        Kirigami.Icon {
+                            source: "languages"
+                            implicitWidth: 14
+                            implicitHeight: 14
+                            color: root.colTextSecondary
+                        }
+                        QQC2.Label {
+                            text: root.lang.toUpperCase()
+                            font.pixelSize: 10
+                            font.bold: true
+                            color: root.colTextPrimary
+                        }
+                    }
+                    MouseArea {
+                        id: langBtnMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.showSearchDropdown = false
+                            root.viewMenuOpen = false
+                            root.langMenuOpen = !root.langMenuOpen
+                        }
+                    }
+                    QQC2.ToolTip.visible: langBtnMa.containsMouse
+                    QQC2.ToolTip.text: root.tr("Idioma", "Language")
+                }
+
                 // Vista / View Dropdown Trigger
                 Rectangle {
                     id: vistaBtn
@@ -974,6 +1042,7 @@ PlasmoidItem {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             root.showSearchDropdown = false
+                            root.langMenuOpen = false
                             root.viewMenuOpen = !root.viewMenuOpen
                         }
                     }
@@ -1028,9 +1097,11 @@ PlasmoidItem {
                         spacing: 16
 
                         Repeater {
-                            model: [
+                            model: root.hasTicker ? [
                                 { idx: 0, label: root.tr("Destacadas", "Featured") },
                                 { idx: 1, label: root.primarySymbol },
+                                { idx: 2, label: root.tr("Mercado", "Market") }
+                            ] : [
                                 { idx: 2, label: root.tr("Mercado", "Market") }
                             ]
                             delegate: Item {
@@ -1396,9 +1467,30 @@ PlasmoidItem {
             }
 
             // -----------------------------------------------------------------
-            // 3. LOWER SECTION: 2 COLUMNS — LEFT (PRICE + MULTI-RANGE CHART) | RIGHT (ALARMS)
+            // 3. LOWER SECTION: EMPTY PROMPT (MARKET-ONLY) OR 2-COL CHART + ALARMS
             // -----------------------------------------------------------------
             Rectangle {
+                visible: !root.hasTicker
+                Layout.fillWidth: true
+                height: 44
+                radius: 9
+                color: root.colSurface
+                border.width: 1
+                border.color: root.colHairline
+
+                QQC2.Label {
+                    anchors.centerIn: parent
+                    text: root.tr(
+                        "Añade un ticker arriba (ej. NVDA, AAPL, QQQ) para ver precio en vivo, gráfico y alarmas.",
+                        "Add a ticker above (e.g. NVDA, AAPL, QQQ) to track live price, chart, and alarms."
+                    )
+                    font.pixelSize: 11
+                    color: root.colTextSecondary
+                }
+            }
+
+            Rectangle {
+                visible: root.hasTicker
                 Layout.fillWidth: true
                 Layout.preferredHeight: 238
                 Layout.minimumHeight: 215
@@ -2178,13 +2270,76 @@ PlasmoidItem {
         Item {
             anchors.fill: parent
             z: 999
-            visible: root.viewMenuOpen || (root.showSearchDropdown && root.searchResults.length > 0)
+            visible: root.viewMenuOpen || root.langMenuOpen || (root.showSearchDropdown && root.searchResults.length > 0)
 
             MouseArea {
                 anchors.fill: parent
                 onClicked: {
                     root.viewMenuOpen = false
+                    root.langMenuOpen = false
                     root.showSearchDropdown = false
+                }
+            }
+
+            // Language Select Dropdown Overlay
+            Rectangle {
+                visible: root.langMenuOpen
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: 46
+                anchors.rightMargin: 108
+                width: 132
+                height: langCol.implicitHeight + 12
+                radius: 8
+                color: root.colSurface
+                border.width: 1
+                border.color: root.colTextMuted
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                }
+
+                ColumnLayout {
+                    id: langCol
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    spacing: 4
+
+                    Repeater {
+                        model: [
+                            { id: "es", label: "Español" },
+                            { id: "en", label: "English" }
+                        ]
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool active: root.lang === modelData.id
+                            Layout.fillWidth: true
+                            height: 26
+                            radius: 5
+                            color: active ? root.colPillActive : (lOptMa.containsMouse ? root.colHover : "transparent")
+
+                            QQC2.Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.leftMargin: 8
+                                text: modelData.label
+                                font.pixelSize: 10
+                                font.bold: active
+                                color: active ? root.colPillActiveText : root.colTextPrimary
+                            }
+                            MouseArea {
+                                id: lOptMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    Plasmoid.configuration.language = modelData.id
+                                    root.langMenuOpen = false
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2424,49 +2579,6 @@ PlasmoidItem {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: Plasmoid.configuration.newsSort = modelData.id
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    // Idioma / Language
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-                        QQC2.Label {
-                            text: root.tr("Idioma", "Language")
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: root.colTextSecondary
-                        }
-                        Item { Layout.fillWidth: true }
-                        Repeater {
-                            model: [
-                                { id: "es", label: "Español" },
-                                { id: "en", label: "English" }
-                            ]
-                            delegate: Rectangle {
-                                required property var modelData
-                                readonly property bool active: root.lang === modelData.id
-                                height: 24
-                                implicitWidth: langLbl.implicitWidth + 14
-                                radius: 5
-                                color: active ? root.colPillActive : root.colSurfaceAlt
-                                border.width: active ? 0 : 1
-                                border.color: root.colHairline
-
-                                QQC2.Label {
-                                    id: langLbl
-                                    anchors.centerIn: parent
-                                    text: modelData.label
-                                    font.pixelSize: 9
-                                    font.bold: active
-                                    color: active ? root.colPillActiveText : root.colTextPrimary
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: Plasmoid.configuration.language = modelData.id
                                 }
                             }
                         }

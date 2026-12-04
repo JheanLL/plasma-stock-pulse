@@ -124,6 +124,9 @@ class StockPulseDaemon:
         if self._http is None:
             return
         symbols = list(self.store.config.symbols)
+        if not symbols:
+            self.last_error = None
+            return
         results = await asyncio.gather(
             *(fetch_yahoo_quote(self._http, sym) for sym in symbols),
             return_exceptions=True,

@@ -140,9 +140,9 @@ class ActiveAlertEvent:
 
 @dataclass
 class AppConfig:
-    symbols: list[str] = field(default_factory=lambda: ["NVDA"])
-    pinned_symbols: list[str] = field(default_factory=lambda: ["NVDA"])
-    primary_symbol: str = "NVDA"
+    symbols: list[str] = field(default_factory=list)
+    pinned_symbols: list[str] = field(default_factory=list)
+    primary_symbol: str = ""
     target_alerts: list[TargetAlert] = field(default_factory=list)
     spike: SpikeConfig = field(default_factory=SpikeConfig)
     sound_enabled: bool = True
@@ -181,18 +181,20 @@ class AppConfig:
 
     @classmethod
     def from_dict(cls, data: dict) -> AppConfig:
-        raw_symbols = data.get("symbols") or ["NVDA"]
+        raw_symbols = data.get("symbols")
         symbols: list[str] = []
-        for s in raw_symbols:
-            clean = str(s).upper().strip()
-            if clean and clean not in symbols:
-                symbols.append(clean)
-        if not symbols:
-            symbols = ["NVDA"]
+        if isinstance(raw_symbols, list):
+            for s in raw_symbols:
+                clean = str(s).upper().strip()
+                if clean and clean not in symbols:
+                    symbols.append(clean)
 
-        primary = str(data.get("primary_symbol", symbols[0])).upper().strip()
-        if primary not in symbols:
-            primary = symbols[0]
+        primary = str(data.get("primary_symbol", "")).upper().strip()
+        if symbols:
+            if primary not in symbols:
+                primary = symbols[0]
+        else:
+            primary = ""
 
         raw_pinned = data.get("pinned_symbols")
         pinned: list[str] = []
@@ -201,7 +203,7 @@ class AppConfig:
                 clean = str(s).upper().strip()
                 if clean in symbols and clean not in pinned:
                     pinned.append(clean)
-        if not pinned:
+        if symbols and not pinned:
             pinned = [primary]
 
         alerts = []

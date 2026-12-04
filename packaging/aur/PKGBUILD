@@ -1,6 +1,6 @@
 # Maintainer: JheanLL <jheanlozano01@gmail.com>
 pkgname=plasma-stock-pulse
-pkgver=0.1.1
+pkgver=0.1.2
 pkgrel=1
 pkgdesc="Real-time stock ticker, price alarms and news widget for KDE Plasma 6"
 arch=('any')

@@ -145,13 +145,16 @@ class ConfigStore:
 
     def remove_symbol(self, symbol: str) -> list[str]:
         clean = symbol.upper().strip()
-        if clean in self.config.symbols and len(self.config.symbols) > 1:
+        if clean in self.config.symbols:
             self.config.symbols = [s for s in self.config.symbols if s != clean]
             self.config.pinned_symbols = [s for s in self.config.pinned_symbols if s != clean]
-            if self.config.primary_symbol == clean:
-                self.config.primary_symbol = self.config.symbols[0]
-            if not self.config.pinned_symbols:
-                self.config.pinned_symbols = [self.config.primary_symbol]
+            if not self.config.symbols:
+                self.config.primary_symbol = ""
+            else:
+                if self.config.primary_symbol == clean:
+                    self.config.primary_symbol = self.config.symbols[0]
+                if not self.config.pinned_symbols:
+                    self.config.pinned_symbols = [self.config.primary_symbol]
             self.save()
         return list(self.config.symbols)
 

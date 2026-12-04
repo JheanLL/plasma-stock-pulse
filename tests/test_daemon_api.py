@@ -27,6 +27,8 @@ class TestDaemonAPI(AioHTTPTestCase):
     async def get_application(self):
         self._tmpdir = tempfile.TemporaryDirectory()
         self.store = ConfigStore(path=Path(self._tmpdir.name) / "config.json")
+        self.store.add_symbol("NVDA", pin=True)
+        self.store.set_primary_symbol("NVDA")
         self.store.config.alarm_auto_pause_sec = 0  # deterministic manual pause in unit tests
         self.store.save()
         self.notifier = SilentNotifier()
